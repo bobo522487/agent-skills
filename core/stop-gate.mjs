@@ -266,7 +266,7 @@ function runCommandAsync(execBin, args, cwd) {
     execFile(
       execBin,
       args,
-      { cwd, encoding: 'utf8', timeout: 15000, windowsHide: true },
+      { cwd, encoding: 'utf8', timeout: 15000, windowsHide: true, shell: process.platform === 'win32' },
       (error, stdout = '', stderr = '') => {
         if (!error) {
           resolve({ status: 0, stdout, stderr, error: null });
@@ -309,7 +309,7 @@ export function evaluateStopGate({
     encoding: 'utf8',
     timeout: 15000,
     windowsHide: true,
-    shell: false,
+    shell: process.platform === 'win32',
   });
 
   return finalizeRunnerResult({
