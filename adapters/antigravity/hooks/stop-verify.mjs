@@ -4,8 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createFileStateStore, evaluateStopGate } from '../../../core/stop-gate.mjs';
-import { readHookPayload, resolveWorkspace } from '../lib/hook-io.mjs';
-import { hasAgyFast } from '../lib/paths.mjs';
+import { hasAgyFast, readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
 
 const ALLOW = { decision: 'allow' };
 

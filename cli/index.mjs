@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getUpdateCachePath } from '../adapters/antigravity/lib/paths.mjs';
+import { clearUpdateCache } from '../core/update-check.mjs';
 import { runGit } from '../core/lib/git-status.mjs';
 import { installAntigravityHost } from './hosts/antigravity.mjs';
 import { installDshHost, resolveDshPluginDir } from './hosts/dsh.mjs';
@@ -90,8 +90,7 @@ function main() {
       }
     }
     if (!opts.dryRun) {
-      const cachePath = getUpdateCachePath();
-      if (cachePath) fs.rmSync(cachePath, { force: true });
+      clearUpdateCache();
     }
     if (opts.init) {
       results.push({ init: scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });

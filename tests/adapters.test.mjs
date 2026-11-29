@@ -114,3 +114,11 @@ test('DSH Cordis adapter injects workspace, runs in-process turn-stopping, and s
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test('antigravity session-start --refresh-update fails open on unreachable repo', () => {
+  const res = spawnSync(process.execPath, [path.join(REPO_ROOT, 'adapters/antigravity/hooks/session-start.mjs'), '--refresh-update'], {
+    encoding: 'utf8',
+    env: { ...process.env, SDD_FORGE_REPO: 'invalid/nonexistent-repo-xyz' },
+  });
+  assert.equal(res.status, 0);
+});

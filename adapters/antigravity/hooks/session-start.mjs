@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 // Antigravity SessionStart adapter: delegates workspace & update checks to core/.
+// Also handles `--refresh-update` in a detached child process (replacing separate check-update.mjs).
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readUpdateStatus } from '../../../core/update-check.mjs';
+import {
+  DEFAULT_REPO,
+  readUpdateStatus,
+  refreshUpdateCache,
+  resolveCachePath,
+} from '../../../core/update-check.mjs';
 import { inspectWorkspace } from '../../../core/workspace-index.mjs';
-import { readHookPayload, resolveWorkspace } from '../lib/hook-io.mjs';
-import { getUpdateCachePath } from '../lib/paths.mjs';
+import { readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
 
-const ADAPTER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SELF_PATH = fileURLToPath(import.meta.url);
+const ADAPTER_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
 const REPO_ROOT = path.resolve(ADAPTER_ROOT, '..', '..');
 
 function resolveReviewScopeScript() {
@@ -33,14 +39,13 @@ function readCurrentVersion() {
 function getUpdateNotice() {
   if (process.env.SDD_FORGE_NO_UPDATE_CHECK === '1') return '';
   const currentVersion = readCurrentVersion();
-  const cachePath = getUpdateCachePath();
+  const cachePath = resolveCachePath();
   if (!currentVersion || !cachePath) return '';
 
   const status = readUpdateStatus({ currentVersion, cachePath });
-  const checkScript = path.join(ADAPTER_ROOT, 'hooks', 'check-update.mjs');
-  if (status.stale && fs.existsSync(checkScript)) {
+  if (status.stale) {
     try {
-      const child = spawn(process.execPath, [checkScript], {
+      const child = spawn(process.execPath, [SELF_PATH, '--refresh-update'], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
@@ -79,10 +84,16 @@ function main() {
   return { injectSteps: [{ systemMessage: { systemMessage: parts.join('\n') } }] };
 }
 
-let result = {};
-try {
-  result = main();
-} catch {
-  result = {};
+if (process.argv.includes('--refresh-update')) {
+  const repo = process.env.SDD_FORGE_REPO || DEFAULT_REPO;
+  const cachePath = resolveCachePath();
+  refreshUpdateCache({ repo, cachePath }).catch(() => {});
+} else {
+  let result = {};
+  try {
+    result = main();
+  } catch {
+    result = {};
+  }
+  process.stdout.write(`${JSON.stringify(result)}\n`);
 }
-process.stdout.write(`${JSON.stringify(result)}\n`);

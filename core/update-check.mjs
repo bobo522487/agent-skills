@@ -1,4 +1,4 @@
-// Host-agnostic release update check & cache reader.
+// Host-agnostic release update check & cache management.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,8 +7,23 @@ import path from 'node:path';
 export const DEFAULT_REPO = 'bobo522487/agent-skills';
 export const DEFAULT_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-export function getDefaultCachePath() {
-  return path.join(os.homedir(), '.sdd-forge', 'update-cache.json');
+export function resolveCachePath(env = process.env) {
+  if (env?.SDD_FORGE_UPDATE_CACHE) return env.SDD_FORGE_UPDATE_CACHE;
+  try {
+    const home = os.homedir();
+    return home ? path.join(home, '.sdd-forge', 'update-cache.json') : '';
+  } catch {
+    return '';
+  }
+}
+
+export function clearUpdateCache(cachePath = resolveCachePath()) {
+  if (!cachePath) return;
+  try {
+    fs.rmSync(cachePath, { force: true });
+  } catch {
+    // fail-open
+  }
 }
 
 export function parseSemver(v) {
@@ -28,10 +43,10 @@ export function isNewerSemver(latest, current) {
 
 export function readUpdateStatus({
   currentVersion,
-  cachePath = getDefaultCachePath(),
+  cachePath = resolveCachePath(),
   intervalMs = DEFAULT_CHECK_INTERVAL_MS,
 } = {}) {
-  if (!currentVersion) return { stale: false, hasUpdate: false, latest: '' };
+  if (!currentVersion || !cachePath) return { stale: false, hasUpdate: false, latest: '' };
 
   let cache = null;
   try {
@@ -50,9 +65,10 @@ export function readUpdateStatus({
 
 export async function refreshUpdateCache({
   repo = DEFAULT_REPO,
-  cachePath = getDefaultCachePath(),
+  cachePath = resolveCachePath(),
   timeoutMs = 3000,
 } = {}) {
+  if (!cachePath) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {

@@ -1,4 +1,4 @@
-// Single source of truth for Antigravity-specific paths & orthogonal fast-layer detection.
+// Antigravity adapter runtime: fail-open stdin/workspace parsing, host skill paths, and agy-fast detection.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,6 +7,33 @@ import path from 'node:path';
 function safeHome() {
   try {
     return os.homedir();
+  } catch {
+    return '';
+  }
+}
+
+export function readHookPayload() {
+  try {
+    const raw = fs.readFileSync(0, 'utf8');
+    if (!raw.trim()) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return null;
+  }
+}
+
+export function resolveWorkspace(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const paths = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
+  const candidate =
+    paths.find((p) => typeof p === 'string' && p.length > 0) ||
+    (typeof payload.cwd === 'string' ? payload.cwd : '');
+  if (!candidate) return '';
+
+  try {
+    const ws = path.resolve(candidate);
+    return fs.statSync(ws).isDirectory() ? ws : '';
   } catch {
     return '';
   }
@@ -28,12 +55,6 @@ export function getSkillCandidateFiles(skillName, env = process.env) {
     home ? path.join(home, '.agents', 'skills', skillName, 'SKILL.md') : '',
     home ? path.join(home, '.gemini', 'config', 'skills', skillName, 'SKILL.md') : '',
   ].filter(Boolean);
-}
-
-export function getUpdateCachePath(env = process.env) {
-  if (env.SDD_FORGE_UPDATE_CACHE) return env.SDD_FORGE_UPDATE_CACHE;
-  const home = safeHome();
-  return home ? path.join(home, '.sdd-forge', 'update-cache.json') : '';
 }
 
 export function hasAgyFast(ws, env = process.env) {

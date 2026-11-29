@@ -15,6 +15,7 @@ import {
   parsePorcelainZ,
 } from '../core/lib/git-status.mjs';
 import { computeReviewScope, matchHighRisk } from '../core/review-scope.mjs';
+import { clearUpdateCache, resolveCachePath } from '../core/update-check.mjs';
 import {
   createMemoryStateStore,
   detectRunner,
@@ -142,6 +143,19 @@ test('detectRunner resolves packageManager field and lockfiles', () => {
     assert.equal(detectRunner(dir, { packageManager: 'pnpm@9.0.0' }).bin, 'pnpm');
     fs.writeFileSync(path.join(dir, 'yarn.lock'), '', 'utf8');
     assert.equal(detectRunner(dir, {}).bin, 'yarn');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveCachePath honors SDD_FORGE_UPDATE_CACHE and clearUpdateCache removes file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-cache-'));
+  try {
+    const target = path.join(dir, 'cache.json');
+    assert.equal(resolveCachePath({ SDD_FORGE_UPDATE_CACHE: target }), target);
+    fs.writeFileSync(target, '{}', 'utf8');
+    clearUpdateCache(target);
+    assert.equal(fs.existsSync(target), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
