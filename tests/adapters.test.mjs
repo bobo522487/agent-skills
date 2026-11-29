@@ -133,3 +133,52 @@ test('antigravity session-start --refresh-update fails open on unreachable repo'
   });
   assert.equal(res.status, 0);
 });
+
+test('DSH Cordis adapter obeys strict Cordis inject/get service proxy guard', async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-cordis-'));
+  try {
+    spawnSync('git', ['init'], { cwd: ws, stdio: 'ignore' });
+    fs.mkdirSync(path.join(ws, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'docs', 'architecture.md'), '# Arch\n', 'utf8');
+
+    const injected = [];
+    const tools = {};
+    const services = {
+      agent: { inject: (msg) => injected.push(msg) },
+      tools: { register: (tool) => { tools[tool.name] = tool; } },
+      subagents: undefined,
+    };
+
+    const makeGuardedCtx = (allowed = new Set()) =>
+      new Proxy(
+        {
+          on: () => {},
+          get: (key) => services[key],
+          inject: (deps, cb) => {
+            const nextAllowed = new Set([...allowed, ...deps]);
+            if (deps.every((d) => services[d] !== undefined)) {
+              cb(makeGuardedCtx(nextAllowed));
+            }
+          },
+        },
+        {
+          get(target, prop, receiver) {
+            if (typeof prop === 'string' && prop in services && !allowed.has(prop)) {
+              throw new Error(`cannot get property "${prop}" without inject`);
+            }
+            return Reflect.get(target, prop, receiver);
+          },
+        }
+      );
+
+    // Must NOT throw "cannot get property 'agent' / 'tools' / 'subagents' without inject"
+    apply(makeGuardedCtx(), { cwd: ws });
+    assert.equal(injected.length, 1);
+    assert.ok(tools.sdd_review_scope);
+
+    const res = await tools.sdd_review_scope.execute({ cwd: ws });
+    assert.equal(res.readOnlyMode, 'single-session-degraded');
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

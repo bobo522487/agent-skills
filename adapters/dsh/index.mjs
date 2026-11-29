@@ -1,6 +1,7 @@
 // DeepSeek Harness (DSH) Cordis plugin adapter.
-// Calls core/ ESM functions in-process (non-blocking async stop-gate) and
-// enforces explicit read-only degradation notice when host subagents are absent.
+// Calls core/ ESM functions in-process (non-blocking async stop-gate),
+// respects Cordis's inject/get service access guard, and enforces explicit
+// read-only degradation notice when host subagents are absent.
 
 import { formatWorkspaceNotice, inspectWorkspace } from '../../core/doc-contract.mjs';
 import { computeReviewScope } from '../../core/review-scope.mjs';
@@ -8,6 +9,27 @@ import { createMemoryStateStore, evaluateStopGateAsync } from '../../core/stop-g
 
 export const name = 'sdd-forge';
 export const MAX_SESSION_STORES = 64;
+
+function getService(ctx, serviceName) {
+  if (!ctx) return undefined;
+  if (typeof ctx.get === 'function') {
+    return ctx.get(serviceName);
+  }
+  return ctx[serviceName];
+}
+
+function withOptionalService(ctx, serviceName, fn) {
+  if (!ctx) return;
+  if (typeof ctx.inject === 'function') {
+    ctx.inject([serviceName], (scopedCtx) => {
+      const svc = getService(scopedCtx, serviceName);
+      if (svc) fn(svc, scopedCtx);
+    });
+    return;
+  }
+  const svc = getService(ctx, serviceName);
+  if (svc) fn(svc, ctx);
+}
 
 export function formatWorkspaceInjection(cwd) {
   return formatWorkspaceNotice(inspectWorkspace(cwd));
@@ -37,7 +59,6 @@ export function createBoundedSessionStores(maxEntries = MAX_SESSION_STORES) {
     get(sessionId = 'default') {
       if (stores.has(sessionId)) {
         const existing = stores.get(sessionId);
-        // Refresh insertion order for LRU eviction.
         stores.delete(sessionId);
         stores.set(sessionId, existing);
         return existing;
@@ -55,16 +76,17 @@ export function createBoundedSessionStores(maxEntries = MAX_SESSION_STORES) {
 
 export function apply(ctx, config = {}) {
   const sessionStores = createBoundedSessionStores(config.maxSessionStores || MAX_SESSION_STORES);
+  const resolveCwd = (override) => override || config.cwd || getService(ctx, 'cwd') || process.cwd();
 
-  if (typeof ctx?.agent?.inject === 'function') {
-    const cwd = config.cwd || ctx.cwd || process.cwd();
-    const msg = formatWorkspaceInjection(cwd);
-    if (msg) ctx.agent.inject(msg);
-  }
+  withOptionalService(ctx, 'agent', (agent) => {
+    if (typeof agent.inject !== 'function') return;
+    const msg = formatWorkspaceInjection(resolveCwd());
+    if (msg) agent.inject(msg);
+  });
 
   if (typeof ctx?.on === 'function') {
     ctx.on('agent/turn-stopping', async (event = {}) => {
-      const cwd = event.cwd || config.cwd || ctx.cwd || '';
+      const cwd = event.cwd || config.cwd || getService(ctx, 'cwd') || '';
       const sessionId = event.sessionId || 'default';
       return evaluateStopGateAsync({
         cwd,
@@ -75,18 +97,19 @@ export function apply(ctx, config = {}) {
     });
   }
 
-  if (typeof ctx?.tools?.register === 'function') {
-    ctx.tools.register({
+  withOptionalService(ctx, 'tools', (tools) => {
+    if (typeof tools.register !== 'function') return;
+    tools.register({
       name: 'sdd_review_scope',
       description: 'Compute deterministic review complexity score, high-risk hits, and per-file budgeted diff.',
       execute: async (params = {}) => {
-        const cwd = params.cwd || config.cwd || ctx.cwd || process.cwd();
+        const cwd = resolveCwd(params.cwd);
         return buildReviewPlan(cwd, {
-          hasReadOnlySubagents: Boolean(ctx?.subagents),
+          hasReadOnlySubagents: Boolean(getService(ctx, 'subagents')),
           withDiff: params.withDiff !== false,
           maxDiffLines: params.maxDiffLines || 600,
         });
       },
     });
-  }
+  });
 }
