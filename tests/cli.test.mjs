@@ -112,3 +112,37 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
     fs.rmSync(gemHome, { recursive: true, force: true });
   }
 });
+
+// Regression: npm/pnpm install `bin` entries as symlinks (node_modules/.bin/<name>),
+// so argv[1] is the link path while import.meta.url is the real path. Comparing them
+// with plain path.resolve() returned false and the CLI exited 0 without running.
+test('cli runs when invoked through a symlinked bin entry', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-binlink-'));
+  try {
+    const real = path.join(REPO_ROOT, 'cli', 'index.mjs');
+    const link = path.join(tmp, 'sdd-forge');
+    fs.symlinkSync(real, link);
+
+    const viaLink = spawnSync(process.execPath, [link, 'install', '--host', 'antigravity', '--dry-run'], {
+      encoding: 'utf8',
+      env: { ...process.env, SDD_FORGE_NO_UPDATE_CHECK: '1' },
+    });
+    assert.equal(viaLink.status, 0);
+    const parsed = JSON.parse(viaLink.stdout);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.results[0].host, 'antigravity');
+    assert.equal(parsed.results[0].dryRun, true);
+
+    const viaReal = spawnSync(process.execPath, [real, 'install', '--host', 'antigravity', '--dry-run'], {
+      encoding: 'utf8',
+      env: { ...process.env, SDD_FORGE_NO_UPDATE_CHECK: '1' },
+    });
+    assert.equal(viaReal.status, 0);
+    const viaRealParsed = JSON.parse(viaReal.stdout);
+    assert.equal(viaRealParsed.ok, true);
+    assert.equal(viaRealParsed.results[0].host, parsed.results[0].host);
+    assert.equal(viaRealParsed.results[0].dryRun, parsed.results[0].dryRun);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

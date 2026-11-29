@@ -2,7 +2,7 @@
 // Usage (CLI): node core/review-scope.mjs [--cwd <dir>] [--with-diff] [--max-diff-lines <N>]
 
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainModule } from './lib/entrypoint.mjs';
 import {
   isIgnoredFile,
   MAX_UNTRACKED_FILE_BYTES,
@@ -299,8 +299,7 @@ function parseArgs(argv) {
   return { cwd, withDiff, maxDiffLines };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const opts = parseArgs(process.argv.slice(2));
   const result = computeReviewScope(opts.cwd, opts);
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

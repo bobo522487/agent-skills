@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scaffoldDocs } from '../core/doc-contract.mjs';
+import { isMainModule } from '../core/lib/entrypoint.mjs';
 import { clearUpdateCache } from '../core/update-check.mjs';
 import { antigravityAdapter } from './hosts/antigravity.mjs';
 import { dshAdapter } from './hosts/dsh.mjs';
@@ -95,8 +96,7 @@ function main() {
   );
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   try {
     main();
   } catch (err) {
