@@ -16,7 +16,8 @@ export function assembleAntigravityBundle(repoRoot, destDir) {
 
   copyDir(path.join(agyDir, '.antigravity-plugin'), path.join(destDir, '.antigravity-plugin'));
   fs.copyFileSync(path.join(agyDir, 'hooks.json'), path.join(destDir, 'hooks.json'));
-  copyDir(agyDir, path.join(destDir, 'adapters', 'antigravity'));
+  copyDir(path.join(agyDir, 'hooks'), path.join(destDir, 'adapters', 'antigravity', 'hooks'));
+  copyDir(path.join(agyDir, 'lib'), path.join(destDir, 'adapters', 'antigravity', 'lib'));
   copyDir(coreDir, path.join(destDir, 'core'));
   copyDir(sharedDir, destDir);
 

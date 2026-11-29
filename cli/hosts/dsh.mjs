@@ -70,7 +70,8 @@ export function installDshHost(repoRoot, { dryRun = false, env = process.env, pr
 
   // Bare absolute path makes pnpm create a `link:` dependency, so later
   // atomic replacements of the bundle directory are visible immediately.
-  const r = spawn('dsh', ['plugin', '--profile', resolved.profile, 'add', targetDir], {
+  const dshBin = process.platform === 'win32' ? 'dsh.cmd' : 'dsh';
+  const r = spawn(dshBin, ['plugin', '--profile', resolved.profile, 'add', targetDir], {
     env,
     encoding: 'utf8',
   });

@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { isMainModule } from './lib/entrypoint.mjs';
 import {
+  decodeUntrackedText,
   isIgnoredFile,
   MAX_UNTRACKED_FILE_BYTES,
   parsePorcelainZ,
@@ -16,29 +17,51 @@ export const ROUTE_THRESHOLDS = Object.freeze({ singleAxisMax: 3, highRiskMin: 7
 
 const ENV_EXAMPLE_PATTERN = /(^|\/)\.env\.(example|sample|template|dist)$/i;
 
+const AUTH_TOKENS = new Set([
+  'auth',
+  'oauth',
+  'jwt',
+  'rbac',
+  'acl',
+  'session',
+  'security',
+  'permission',
+  'permissions',
+]);
+
+const API_CONTRACT_TOKENS = new Set(['openapi', 'swagger', 'contract', 'contracts']);
+
+export function tokenizePath(filePath) {
+  const normalized = String(filePath || '').replace(/\\/g, '/');
+  // Split camelCase / PascalCase / acronyms (e.g. useAuth -> use Auth, OAuthClient -> O Auth Client)
+  const splitCamel = normalized
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2');
+  return new Set(
+    splitCamel
+      .toLowerCase()
+      .split(/[\s/._-]+/)
+      .filter(Boolean)
+  );
+}
+
 const HIGH_RISK_RULES = [
-  { category: 'DB 迁移', pattern: /(^|\/)(migrations?|prisma\/migrations|drizzle)\//i },
-  { category: 'DB 迁移', pattern: /\.sql$/i },
-  {
-    category: '鉴权',
-    pattern: /(^|[\/._-])(auth|oauth|jwt|rbac|acl|session|security|permissions?)([\/._-]|$)/i,
-  },
-  {
-    category: '鉴权',
-    pattern: /(^|[\/._-]|(?<=[a-z]))(auth|Auth|oauth|OAuth|jwt|JWT|rbac|RBAC|acl|ACL|session|Session|security|Security|permission|Permission|permissions|Permissions)($|[\/._-]|(?=[A-Z]))/,
-  },
+  { category: 'DB 迁移', test: (p) => /(^|\/)(migrations?|prisma\/migrations|drizzle)\//i.test(p) || /\.sql$/i.test(p) },
+  { category: '鉴权', test: (_p, tokens) => [...tokens].some((t) => AUTH_TOKENS.has(t)) },
   {
     category: 'API 契约',
-    pattern: /(^|[\/._-])(openapi|swagger|contracts?)([\/._-]|$)|\.(proto|graphql|gql)$/i,
+    test: (p, tokens) =>
+      /\.(proto|graphql|gql)$/i.test(p) || [...tokens].some((t) => API_CONTRACT_TOKENS.has(t)),
   },
   {
     category: '密钥与 .git',
-    pattern: /(^|\/)(\.env(\.|$)|\.git\/|secrets?\/)|\.(pem|key|p12|crt)$/i,
-    exclude: ENV_EXAMPLE_PATTERN,
+    test: (p) =>
+      !ENV_EXAMPLE_PATTERN.test(p) &&
+      /(^|\/)(\.env(\.|$)|\.git\/|secrets?\/)|\.(pem|key|p12|crt)$/i.test(p),
   },
   {
     category: 'CI 配置',
-    pattern: /(^|\/)(\.github\/workflows\/|\.gitlab-ci\.yml|Jenkinsfile|\.circleci\/)/i,
+    test: (p) => /(^|\/)(\.github\/workflows\/|\.gitlab-ci\.yml|Jenkinsfile|\.circleci\/)/i.test(p),
   },
 ];
 
@@ -51,16 +74,40 @@ function splitLinesTrimTrailing(text) {
   return trimmed.split(/\r?\n/);
 }
 
-function parseNumstat(stdout, ignoredSet) {
+// Parse `git diff --numstat -z`:
+// Normal record:  "<add>\t<del>\t<path>\0"
+// Rename record:  "<add>\t<del>\t\0<oldPath>\0<newPath>\0"
+export function parseNumstatZ(stdout, ignoredSet = new Set()) {
   let added = 0;
   let deleted = 0;
-  for (const line of (stdout || '').split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    const parts = line.split('\t');
+  if (!stdout) return { added, deleted };
+
+  const tokens = stdout.split('\0');
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    if (!token) continue;
+    const parts = token.split('\t');
+    if (parts.length < 3) continue;
+
     const a = parts[0];
     const d = parts[1];
-    const filePath = (parts[2] || '').replace(/\\/g, '/');
-    if (filePath && (ignoredSet.has(filePath) || isIgnoredFile(filePath))) continue;
+    let filePath = parts[2];
+    let origPath = '';
+
+    if (filePath === '') {
+      origPath = (tokens[i + 1] || '').replace(/\\/g, '/');
+      filePath = (tokens[i + 2] || '').replace(/\\/g, '/');
+      i += 2;
+    } else {
+      filePath = filePath.replace(/\\/g, '/');
+    }
+
+    if (
+      (filePath && (ignoredSet.has(filePath) || isIgnoredFile(filePath))) ||
+      (origPath && (ignoredSet.has(origPath) || isIgnoredFile(origPath)))
+    ) {
+      continue;
+    }
     if (a && a !== '-') added += Number.parseInt(a, 10) || 0;
     if (d && d !== '-') deleted += Number.parseInt(d, 10) || 0;
   }
@@ -70,7 +117,7 @@ function parseNumstat(stdout, ignoredSet) {
 function countUntrackedLines(ws, relPath) {
   const res = readUntrackedFile(ws, relPath);
   if (res.kind !== 'text') return 0;
-  return splitLinesTrimTrailing(res.buffer.toString('utf8')).length;
+  return splitLinesTrimTrailing(decodeUntrackedText(res)).length;
 }
 
 function formatUntrackedDiff(ws, relPath) {
@@ -82,7 +129,7 @@ function formatUntrackedDiff(ws, relPath) {
   if (res.kind === 'binary') {
     return `diff --git a/${relPath} b/${relPath}\nBinary file ${relPath} added\n`;
   }
-  const lines = splitLinesTrimTrailing(res.buffer.toString('utf8'));
+  const lines = splitLinesTrimTrailing(decodeUntrackedText(res));
   const body = lines.map((l) => `+${l}`).join('\n');
   return `diff --git a/${relPath} b/${relPath}\nnew file\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`;
 }
@@ -94,8 +141,8 @@ function splitGitDiffByFile(rawDiff) {
   for (const part of parts) {
     const trimmed = part.trimEnd();
     if (!trimmed) continue;
-    const headerMatch = trimmed.match(/^diff --git a\/(.+?) b\/(.+?)$/m);
-    const file = headerMatch ? headerMatch[2].replace(/^"|"$/g, '').replace(/\\/g, '/') : '';
+    const headerMatch = trimmed.match(/^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/m);
+    const file = headerMatch ? headerMatch[2].replace(/\\/g, '/') : '';
     sections.push({ file, text: trimmed });
   }
   return sections;
@@ -172,9 +219,9 @@ export function matchHighRisk(files) {
   const seen = new Set();
   for (const file of files) {
     const normalized = file.replace(/\\/g, '/');
+    const tokens = tokenizePath(normalized);
     for (const rule of HIGH_RISK_RULES) {
-      if (rule.exclude && rule.exclude.test(normalized)) continue;
-      if (rule.pattern.test(normalized)) {
+      if (rule.test(normalized, tokens)) {
         const key = `${rule.category}:${normalized}`;
         if (!seen.has(key)) {
           seen.add(key);
@@ -220,7 +267,7 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
   let added = 0;
   let deleted = 0;
   for (const rawStat of tree.numstatOutputs) {
-    const stat = parseNumstat(rawStat, ignoredSet);
+    const stat = parseNumstatZ(rawStat, ignoredSet);
     added += stat.added;
     deleted += stat.deleted;
   }
@@ -261,17 +308,30 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
 
   if (!withDiff) return summary;
 
-  const fileDiffs = [];
+  // Merge sections by file so repos without HEAD don't duplicate staged + unstaged diffs for the same path.
+  const diffsByFile = new Map();
+  const anonymousDiffs = [];
   for (const rawDiff of tree.diffOutputs) {
     for (const sec of splitGitDiffByFile(rawDiff)) {
       if (sec.file && (ignoredSet.has(sec.file) || isIgnoredFile(sec.file))) continue;
-      fileDiffs.push(sec);
+      if (!sec.file) {
+        anonymousDiffs.push(sec);
+      } else if (diffsByFile.has(sec.file)) {
+        diffsByFile.set(sec.file, `${diffsByFile.get(sec.file)}\n${sec.text}`);
+      } else {
+        diffsByFile.set(sec.file, sec.text);
+      }
     }
   }
   for (const uf of untrackedFiles) {
     const ud = formatUntrackedDiff(ws, uf);
-    if (ud) fileDiffs.push({ file: uf, text: ud.trimEnd() });
+    if (ud && !diffsByFile.has(uf)) diffsByFile.set(uf, ud.trimEnd());
   }
+
+  const fileDiffs = [
+    ...Array.from(diffsByFile.entries()).map(([file, text]) => ({ file, text })),
+    ...anonymousDiffs,
+  ];
 
   const highRiskFileSet = new Set(highRiskHits.map((h) => h.file));
   const budgeted = allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines);

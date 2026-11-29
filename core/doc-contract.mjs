@@ -1,5 +1,5 @@
 // Single source of truth for the Static Engineering Doc Contract:
-// owns template names, workspace inspection, and idempotent scaffolding.
+// owns template names, workspace inspection, injection formatting, and idempotent scaffolding.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -85,6 +85,16 @@ export function inspectWorkspace(ws) {
     scratchTickets: tickets,
     summaryItems,
   };
+}
+
+export function formatWorkspaceNotice(index, { reviewScopeScript = '' } = {}) {
+  if (!index?.summaryItems?.length) return '';
+  const suffix = reviewScopeScript ? `审查范围脚本：${reviewScopeScript}` : '';
+  return (
+    `[SDD Forge] 工作区资产：${index.summaryItems.join('、')}。` +
+    '规划前读 docs/architecture.md 与 GLOSSARY.md；动脑需求走 /grill-with-docs → /implement。' +
+    suffix
+  );
 }
 
 export function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {

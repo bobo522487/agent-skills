@@ -6,13 +6,13 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatWorkspaceNotice, inspectWorkspace } from '../../../core/doc-contract.mjs';
 import {
   DEFAULT_REPO,
   readUpdateStatus,
   refreshUpdateCache,
   resolveCachePath,
 } from '../../../core/update-check.mjs';
-import { inspectWorkspace } from '../../../core/doc-contract.mjs';
 import { readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
@@ -20,20 +20,23 @@ const ADAPTER_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
 const REPO_ROOT = path.resolve(ADAPTER_ROOT, '..', '..');
 
 function resolveReviewScopeScript() {
-  const bundled = path.join(ADAPTER_ROOT, 'core', 'review-scope.mjs');
-  if (fs.existsSync(bundled)) return bundled;
   return path.join(REPO_ROOT, 'core', 'review-scope.mjs');
 }
 
 function readCurrentVersion() {
-  try {
-    const manifest = JSON.parse(
-      fs.readFileSync(path.join(ADAPTER_ROOT, '.antigravity-plugin', 'plugin.json'), 'utf8')
-    );
-    return typeof manifest?.version === 'string' ? manifest.version : '';
-  } catch {
-    return '';
+  const candidates = [
+    path.join(REPO_ROOT, '.antigravity-plugin', 'plugin.json'),
+    path.join(ADAPTER_ROOT, '.antigravity-plugin', 'plugin.json'),
+  ];
+  for (const file of candidates) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (typeof manifest?.version === 'string') return manifest.version;
+    } catch {
+      // try next candidate
+    }
   }
+  return '';
 }
 
 function getUpdateNotice() {
@@ -68,19 +71,14 @@ function main() {
   const updateNotice = getUpdateNotice();
   const index = inspectWorkspace(ws);
 
-  if (index.summaryItems.length === 0 && !updateNotice) return {};
+  const workspaceNotice = formatWorkspaceNotice(index, {
+    reviewScopeScript: resolveReviewScopeScript(),
+  });
+  if (!workspaceNotice && !updateNotice) return {};
 
   const parts = [];
-  if (index.summaryItems.length > 0) {
-    parts.push(
-      `[SDD Forge] 工作区资产：${index.summaryItems.join('、')}。` +
-        '规划前读 docs/architecture.md 与 GLOSSARY.md；动脑需求走 /grill-with-docs → /implement。' +
-        `审查范围脚本：${resolveReviewScopeScript()}`
-    );
-  }
-  if (updateNotice) {
-    parts.push(`[SDD Forge] ${updateNotice}`);
-  }
+  if (workspaceNotice) parts.push(workspaceNotice);
+  if (updateNotice) parts.push(`[SDD Forge] ${updateNotice}`);
   return { injectSteps: [{ systemMessage: { systemMessage: parts.join('\n') } }] };
 }
 

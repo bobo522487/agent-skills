@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { apply, buildReviewPlan } from '../adapters/dsh/index.mjs';
+import { apply, buildReviewPlan, createBoundedSessionStores } from '../adapters/dsh/index.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -57,7 +57,7 @@ test('antigravity stop-verify bypasses when agy-fast manifest is detected', () =
   }
 });
 
-test('DSH Cordis adapter injects workspace, runs in-process turn-stopping, and surfaces read-only degradation', async () => {
+test('DSH Cordis adapter injects workspace, runs in-process async turn-stopping, and surfaces read-only degradation', async () => {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-'));
   try {
     spawnSync('git', ['init'], { cwd: ws, stdio: 'ignore' });
@@ -93,15 +93,15 @@ test('DSH Cordis adapter injects workspace, runs in-process turn-stopping, and s
     assert.equal(injected.length, 1);
     assert.match(injected[0], /docs\/architecture\.md/);
 
-    const stop1 = handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    const stop1 = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
     assert.equal(stop1.decision, 'continue');
     assert.equal(stop1.count, 1);
 
-    const stop2 = handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    const stop2 = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
     assert.equal(stop2.decision, 'continue');
     assert.equal(stop2.count, 2);
 
-    const stop3 = handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    const stop3 = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
     assert.equal(stop3.decision, 'allow');
 
     const degraded = await tools.sdd_review_scope.execute({ cwd: ws });
@@ -113,6 +113,17 @@ test('DSH Cordis adapter injects workspace, runs in-process turn-stopping, and s
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }
+});
+
+test('createBoundedSessionStores caps memory growth via LRU eviction', () => {
+  const pool = createBoundedSessionStores(2);
+  const s1 = pool.get('s1');
+  s1.set({ count: 1, contentHash: 'a' });
+  pool.get('s2');
+  assert.equal(pool.get('s1').get().count, 1);
+  pool.get('s3');
+  assert.equal(pool.size, 2);
+  assert.equal(pool.get('s2').get().count, 0);
 });
 
 test('antigravity session-start --refresh-update fails open on unreachable repo', () => {

@@ -16,7 +16,7 @@
 
 ## 3. `/implement` 内部三段决策树（收到「开工」后自动执行）
 1. **D1 规模 / 契约**：收到「开工」后不再重复确认已对齐的业务边界与异常四态；轻量改动走原地 TDD；`>3 文件 / 跨模块 / DB·API` 时按序使用 `to-spec` → `to-tickets` → 逐票 `implement`（隐式或手动触发，平台不保证 skill-to-skill 自动调用）。「跨模块」只是用户启发式，不改动 `review-router` 评分信号。
-2. **D2 审查路由**：调用 `review-router`（优先运行 `core/review-scope.mjs --with-diff` 确定性算分与收 diff），保持原生只读双轴：`≤3` 单轴、`4–6` 双轴、`≥7` 或高危双轴 + 触发路径 + 唯一安全事实（5 级证据阶梯）；无跨模型、无回退层。
+2. **D2 审查路由**：调用 `review-router`（优先运行 `core/review-scope.mjs --with-diff` 确定性算分与收 diff），保持原生只读双轴：`≤3` 单轴、`4–6` 双轴、`≥7` 或高危双轴（详见 `/review-router`）；无跨模型、无回退层。
 3. **D3 异常 / UI 收尾**：返修满 2 轮仍 FAIL → `/rewind` 或人工拍板；前端 UI → 内置 `browser` 子代理（`/browser`）实测，**直接返回 `文件:行号 | 选择器 | 修复点` 纯文本表格，严禁把截图或快照带回主会话**；PASS 且有返工提示 → `/retro` 内部沉淀（机械规则进门禁，判断类进 `docs/coding-standards.md`）。
 
 ## 4. 写后验证（零每步阻塞）

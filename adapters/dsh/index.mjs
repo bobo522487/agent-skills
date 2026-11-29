@@ -1,20 +1,16 @@
 // DeepSeek Harness (DSH) Cordis plugin adapter.
-// Calls core/ ESM pure functions in-process (zero subprocess cold-start) and
+// Calls core/ ESM functions in-process (non-blocking async stop-gate) and
 // enforces explicit read-only degradation notice when host subagents are absent.
 
+import { formatWorkspaceNotice, inspectWorkspace } from '../../core/doc-contract.mjs';
 import { computeReviewScope } from '../../core/review-scope.mjs';
-import { createMemoryStateStore, evaluateStopGate } from '../../core/stop-gate.mjs';
-import { inspectWorkspace } from '../../core/doc-contract.mjs';
+import { createMemoryStateStore, evaluateStopGateAsync } from '../../core/stop-gate.mjs';
 
 export const name = 'sdd-forge';
+export const MAX_SESSION_STORES = 64;
 
 export function formatWorkspaceInjection(cwd) {
-  const index = inspectWorkspace(cwd);
-  if (index.summaryItems.length === 0) return '';
-  return (
-    `[SDD Forge] 工作区资产：${index.summaryItems.join('、')}。` +
-    '规划前读 docs/architecture.md 与 GLOSSARY.md；动脑需求走 /grill-with-docs → /implement。'
-  );
+  return formatWorkspaceNotice(inspectWorkspace(cwd));
 }
 
 export function buildReviewPlan(cwd, { hasReadOnlySubagents = false, withDiff = true, maxDiffLines = 600 } = {}) {
@@ -32,14 +28,33 @@ export function buildReviewPlan(cwd, { hasReadOnlySubagents = false, withDiff = 
   };
 }
 
-export function apply(ctx, config = {}) {
-  const sessionStores = new Map();
-  const getStore = (sessionId = 'default') => {
-    if (!sessionStores.has(sessionId)) {
-      sessionStores.set(sessionId, createMemoryStateStore());
-    }
-    return sessionStores.get(sessionId);
+export function createBoundedSessionStores(maxEntries = MAX_SESSION_STORES) {
+  const stores = new Map();
+  return {
+    get size() {
+      return stores.size;
+    },
+    get(sessionId = 'default') {
+      if (stores.has(sessionId)) {
+        const existing = stores.get(sessionId);
+        // Refresh insertion order for LRU eviction.
+        stores.delete(sessionId);
+        stores.set(sessionId, existing);
+        return existing;
+      }
+      if (stores.size >= maxEntries) {
+        const oldestKey = stores.keys().next().value;
+        stores.delete(oldestKey);
+      }
+      const store = createMemoryStateStore();
+      stores.set(sessionId, store);
+      return store;
+    },
   };
+}
+
+export function apply(ctx, config = {}) {
+  const sessionStores = createBoundedSessionStores(config.maxSessionStores || MAX_SESSION_STORES);
 
   if (typeof ctx?.agent?.inject === 'function') {
     const cwd = config.cwd || ctx.cwd || process.cwd();
@@ -48,12 +63,12 @@ export function apply(ctx, config = {}) {
   }
 
   if (typeof ctx?.on === 'function') {
-    ctx.on('agent/turn-stopping', (event = {}) => {
+    ctx.on('agent/turn-stopping', async (event = {}) => {
       const cwd = event.cwd || config.cwd || ctx.cwd || '';
       const sessionId = event.sessionId || 'default';
-      return evaluateStopGate({
+      return evaluateStopGateAsync({
         cwd,
-        stateStore: getStore(sessionId),
+        stateStore: sessionStores.get(sessionId),
         isFreshTurn: event.isFreshTurn !== false,
         bypassReason: config.bypassGateReason || '',
       });

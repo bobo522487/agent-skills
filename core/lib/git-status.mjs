@@ -1,7 +1,7 @@
-// Shared Git status, working-tree diff reader, untracked file guard, and effective-change filters.
+// Shared Git status, working-tree diff reader (sync & async), untracked file guard, and effective-change filters.
 // Single source of truth for both stop-gate and review-scope.
 
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -13,7 +13,7 @@ const IGNORED_FILE_PATTERNS = [
 ];
 
 export function runGit(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
-  return spawnSync('git', args, {
+  return spawnSync('git', ['-c', 'core.quotepath=false', ...args], {
     cwd: ws,
     encoding: 'utf8',
     timeout,
@@ -22,8 +22,32 @@ export function runGit(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 
   });
 }
 
+export function runGitAsync(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
+  return new Promise((resolve) => {
+    execFile(
+      'git',
+      ['-c', 'core.quotepath=false', ...args],
+      { cwd: ws, encoding: 'utf8', timeout, windowsHide: true, maxBuffer },
+      (error, stdout = '', stderr = '') => {
+        if (!error) {
+          resolve({ status: 0, stdout, stderr, error: null });
+          return;
+        }
+        const status = typeof error.code === 'number' ? error.code : 1;
+        const execError = typeof error.code === 'string' || error.killed ? error : null;
+        resolve({ status, stdout, stderr, error: execError });
+      }
+    );
+  });
+}
+
 export function hasHeadCommit(ws) {
   const res = runGit(ws, ['rev-parse', '--verify', 'HEAD']);
+  return !res.error && res.status === 0;
+}
+
+export async function hasHeadCommitAsync(ws) {
+  const res = await runGitAsync(ws, ['rev-parse', '--verify', 'HEAD']);
   return !res.error && res.status === 0;
 }
 
@@ -62,6 +86,31 @@ export function isEffectiveCodeChange(file) {
   return true;
 }
 
+function detectUtf16Encoding(buffer) {
+  if (buffer.length >= 2) {
+    if (buffer[0] === 0xff && buffer[1] === 0xfe) return 'utf16le';
+    if (buffer[0] === 0xfe && buffer[1] === 0xff) return 'utf16be';
+  }
+  return '';
+}
+
+export function decodeUntrackedText(fileRes) {
+  if (!fileRes || fileRes.kind !== 'text' || !fileRes.buffer) return '';
+  if (fileRes.encoding === 'utf16le') {
+    return fileRes.buffer.subarray(2).toString('utf16le');
+  }
+  if (fileRes.encoding === 'utf16be') {
+    const payload = Buffer.from(fileRes.buffer.subarray(2));
+    for (let i = 0; i + 1 < payload.length; i += 2) {
+      const tmp = payload[i];
+      payload[i] = payload[i + 1];
+      payload[i + 1] = tmp;
+    }
+    return payload.toString('utf16le');
+  }
+  return fileRes.buffer.toString('utf8');
+}
+
 export function readUntrackedFile(ws, relPath, maxBytes = MAX_UNTRACKED_FILE_BYTES) {
   try {
     const abs = path.join(ws, relPath);
@@ -71,10 +120,14 @@ export function readUntrackedFile(ws, relPath, maxBytes = MAX_UNTRACKED_FILE_BYT
       return { kind: 'oversized', size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
     }
     const buffer = fs.readFileSync(abs);
+    const utf16 = detectUtf16Encoding(buffer);
+    if (utf16) {
+      return { kind: 'text', encoding: utf16, buffer, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+    }
     if (buffer.includes(0)) {
       return { kind: 'binary', buffer, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
     }
-    return { kind: 'text', buffer, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+    return { kind: 'text', encoding: 'utf8', buffer, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
   } catch {
     return { kind: 'missing', size: 0, mtimeMs: 0 };
   }
@@ -87,19 +140,45 @@ export function readWorkingTreeDiff(ws, { withNumstat = false, withDiff = true, 
 
   if (headExists) {
     if (withNumstat) {
-      numstatOutputs.push(runGit(ws, ['diff', '--numstat', 'HEAD'], { timeout }).stdout || '');
+      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '-z', 'HEAD'], { timeout }).stdout || '');
     }
     if (withDiff) {
       diffOutputs.push(runGit(ws, ['diff', 'HEAD'], { timeout }).stdout || '');
     }
   } else {
     if (withNumstat) {
-      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '--cached'], { timeout }).stdout || '');
-      numstatOutputs.push(runGit(ws, ['diff', '--numstat'], { timeout }).stdout || '');
+      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '-z', '--cached'], { timeout }).stdout || '');
+      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '-z'], { timeout }).stdout || '');
     }
     if (withDiff) {
       diffOutputs.push(runGit(ws, ['diff', '--cached'], { timeout }).stdout || '');
       diffOutputs.push(runGit(ws, ['diff'], { timeout }).stdout || '');
+    }
+  }
+
+  return { headExists, numstatOutputs, diffOutputs };
+}
+
+export async function readWorkingTreeDiffAsync(ws, { withNumstat = false, withDiff = true, timeout = 5000 } = {}) {
+  const headExists = await hasHeadCommitAsync(ws);
+  const numstatOutputs = [];
+  const diffOutputs = [];
+
+  if (headExists) {
+    if (withNumstat) {
+      numstatOutputs.push((await runGitAsync(ws, ['diff', '--numstat', '-z', 'HEAD'], { timeout })).stdout || '');
+    }
+    if (withDiff) {
+      diffOutputs.push((await runGitAsync(ws, ['diff', 'HEAD'], { timeout })).stdout || '');
+    }
+  } else {
+    if (withNumstat) {
+      numstatOutputs.push((await runGitAsync(ws, ['diff', '--numstat', '-z', '--cached'], { timeout })).stdout || '');
+      numstatOutputs.push((await runGitAsync(ws, ['diff', '--numstat', '-z'], { timeout })).stdout || '');
+    }
+    if (withDiff) {
+      diffOutputs.push((await runGitAsync(ws, ['diff', '--cached'], { timeout })).stdout || '');
+      diffOutputs.push((await runGitAsync(ws, ['diff'], { timeout })).stdout || '');
     }
   }
 

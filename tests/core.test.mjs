@@ -18,13 +18,15 @@ import {
   readWorkingTreeDiff,
 } from '../core/lib/git-status.mjs';
 import { CORE_DOCS, TEMPLATE_DOCS, inspectWorkspace, scaffoldDocs } from '../core/doc-contract.mjs';
-import { computeReviewScope, matchHighRisk } from '../core/review-scope.mjs';
+import { computeReviewScope, matchHighRisk, parseNumstatZ } from '../core/review-scope.mjs';
 import { clearUpdateCache, resolveCachePath } from '../core/update-check.mjs';
 import {
   createMemoryStateStore,
   detectRunner,
   evaluateStopGate,
+  evaluateStopGateAsync,
   inspectWorkspaceChanges,
+  resolveExecBin,
 } from '../core/stop-gate.mjs';
 
 function makeTempGitRepo({ withCommit = true } = {}) {
@@ -78,11 +80,12 @@ test('matchHighRisk catches camelCase auth and proto while avoiding author.ts an
     'src/author.ts',
     '.env.example',
     'src/useAuth.ts',
+    'src/OAuthClient.ts',
     'api/user.proto',
   ]);
   assert.deepEqual(
     hits.map((h) => h.file),
-    ['src/useAuth.ts', 'api/user.proto']
+    ['src/useAuth.ts', 'src/OAuthClient.ts', 'api/user.proto']
   );
 });
 
@@ -104,6 +107,14 @@ test('computeReviewScope ignores lockfiles, counts renames once, and works witho
 test('evaluateStopGate ignores lockfile-only changes, hashes 1-line edits, and caps at 2 blocks', () => {
   const dir = makeTempGitRepo({ withCommit: true });
   try {
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
+      'utf8'
+    );
+    spawnSync('git', ['add', 'package.json'], { cwd: dir, stdio: 'ignore' });
+    spawnSync('git', ['commit', '-m', 'add pkg'], { cwd: dir, stdio: 'ignore' });
+
     // 1. Lockfile-only change must NOT trigger lint:boundaries
     fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n', 'utf8');
     const lockRes = evaluateStopGate({ cwd: dir, stateStore: createMemoryStateStore() });
@@ -112,11 +123,6 @@ test('evaluateStopGate ignores lockfile-only changes, hashes 1-line edits, and c
 
     fs.rmSync(path.join(dir, 'pnpm-lock.yaml'));
     // 2. Failing lint:boundaries blocks at most 2 times even when line count changes
-    fs.writeFileSync(
-      path.join(dir, 'package.json'),
-      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
-      'utf8'
-    );
     fs.writeFileSync(path.join(dir, 'index.js'), 'const a = 1;\n', 'utf8');
     const store = createMemoryStateStore();
 
@@ -141,12 +147,30 @@ test('evaluateStopGate ignores lockfile-only changes, hashes 1-line edits, and c
   }
 });
 
-test('detectRunner resolves packageManager field and lockfiles', () => {
+test('evaluateStopGate short-circuits on missing lint:boundaries before scanning git', async () => {
+  const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-nongit-'));
+  try {
+    assert.equal(evaluateStopGate({ cwd: nonGitDir }).reason, 'no-package-json');
+    fs.writeFileSync(path.join(nonGitDir, 'package.json'), JSON.stringify({ name: 'x', scripts: {} }), 'utf8');
+    assert.equal(evaluateStopGate({ cwd: nonGitDir }).reason, 'no-lint-boundaries-script');
+    assert.equal((await evaluateStopGateAsync({ cwd: nonGitDir })).reason, 'no-lint-boundaries-script');
+  } finally {
+    fs.rmSync(nonGitDir, { recursive: true, force: true });
+  }
+});
+
+test('detectRunner resolves packageManager field, lockfiles, and Windows exec names', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-runner-'));
   try {
     assert.equal(detectRunner(dir, { packageManager: 'pnpm@9.0.0' }).bin, 'pnpm');
     fs.writeFileSync(path.join(dir, 'yarn.lock'), '', 'utf8');
     assert.equal(detectRunner(dir, {}).bin, 'yarn');
+
+    assert.equal(resolveExecBin('npm', 'win32'), 'npm.cmd');
+    assert.equal(resolveExecBin('pnpm', 'win32'), 'pnpm.cmd');
+    assert.equal(resolveExecBin('yarn', 'win32'), 'yarn.cmd');
+    assert.equal(resolveExecBin('bun', 'win32'), 'bun.exe');
+    assert.equal(resolveExecBin('npm', 'linux'), 'npm');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -165,17 +189,54 @@ test('resolveCachePath honors SDD_FORGE_UPDATE_CACHE and clearUpdateCache remove
   }
 });
 
-test('readUntrackedFile classifies text, binary, oversized, and missing files', () => {
+test('readUntrackedFile classifies text, UTF-16 BOM, binary, oversized, and missing files', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-untracked-'));
   try {
     fs.writeFileSync(path.join(dir, 'a.txt'), 'hello', 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'u16.txt'),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('hi\n', 'utf16le')])
+    );
     fs.writeFileSync(path.join(dir, 'b.bin'), Buffer.from([1, 0, 2]));
     fs.writeFileSync(path.join(dir, 'big.txt'), 'x'.repeat(64), 'utf8');
 
     assert.equal(readUntrackedFile(dir, 'a.txt', 32).kind, 'text');
+    const u16 = readUntrackedFile(dir, 'u16.txt', 32);
+    assert.equal(u16.kind, 'text');
+    assert.equal(u16.encoding, 'utf16le');
     assert.equal(readUntrackedFile(dir, 'b.bin', 32).kind, 'binary');
     assert.equal(readUntrackedFile(dir, 'big.txt', 32).kind, 'oversized');
     assert.equal(readUntrackedFile(dir, 'nope.txt', 32).kind, 'missing');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('computeReviewScope counts UTF-16 untracked files, handles Chinese paths, renames, and no-HEAD deduplication', () => {
+  const stat = parseNumstatZ(
+    '5\t2\t\x00src/old.js\x00src/new.js\x00100\t0\t\x00yarn.lock\x00pnpm-lock.yaml\x00'
+  );
+  assert.deepEqual(stat, { added: 5, deleted: 2 });
+
+  const dir = makeTempGitRepo({ withCommit: false });
+  try {
+    const zhFile = 'src/中文模块.js';
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, zhFile), 'export const a = 1;\n', 'utf8');
+    spawnSync('git', ['add', zhFile], { cwd: dir, stdio: 'ignore' });
+    fs.writeFileSync(path.join(dir, zhFile), 'export const a = 1;\nexport const b = 2;\n', 'utf8');
+
+    const utf16Content = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from('const x = 1;\nconst y = 2;\nconst z = 3;\n', 'utf16le'),
+    ]);
+    fs.writeFileSync(path.join(dir, 'src/utf16.js'), utf16Content);
+
+    const scope = computeReviewScope(dir, { withDiff: true });
+    assert.deepEqual(scope.changedFiles, ['src/utf16.js', zhFile]);
+    assert.match(scope.diff, /src\/中文模块\.js/);
+    assert.match(scope.diff, /\+const y = 2;/);
+    assert.equal(scope.addedLines, 5);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
