@@ -1,10 +1,16 @@
 // Deterministic review scope & complexity calculator (host-agnostic core).
 // Usage (CLI): node core/review-scope.mjs [--cwd <dir>] [--with-diff] [--max-diff-lines <N>]
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasHeadCommit, isIgnoredFile, parsePorcelainZ, runGit } from './lib/git-status.mjs';
+import {
+  isIgnoredFile,
+  MAX_UNTRACKED_FILE_BYTES,
+  parsePorcelainZ,
+  readUntrackedFile,
+  readWorkingTreeDiff,
+  runGit,
+} from './lib/git-status.mjs';
 
 const ENV_EXAMPLE_PATTERN = /(^|\/)\.env\.(example|sample|template|dist)$/i;
 
@@ -34,8 +40,6 @@ const HIGH_RISK_RULES = [
   },
 ];
 
-const MAX_UNTRACKED_BYTES = 512 * 1024;
-
 export { isIgnoredFile };
 
 function splitLinesTrimTrailing(text) {
@@ -62,36 +66,23 @@ function parseNumstat(stdout, ignoredSet) {
 }
 
 function countUntrackedLines(ws, relPath) {
-  try {
-    const abs = path.join(ws, relPath);
-    const stat = fs.statSync(abs);
-    if (!stat.isFile() || stat.size > MAX_UNTRACKED_BYTES) return 0;
-    const buf = fs.readFileSync(abs);
-    if (buf.includes(0)) return 0;
-    return splitLinesTrimTrailing(buf.toString('utf8')).length;
-  } catch {
-    return 0;
-  }
+  const res = readUntrackedFile(ws, relPath);
+  if (res.kind !== 'text') return 0;
+  return splitLinesTrimTrailing(res.buffer.toString('utf8')).length;
 }
 
 function formatUntrackedDiff(ws, relPath) {
-  try {
-    const abs = path.join(ws, relPath);
-    const stat = fs.statSync(abs);
-    if (!stat.isFile()) return '';
-    if (stat.size > MAX_UNTRACKED_BYTES) {
-      return `diff --git a/${relPath} b/${relPath}\nnew file (skipped: >${MAX_UNTRACKED_BYTES} bytes)\n`;
-    }
-    const buf = fs.readFileSync(abs);
-    if (buf.includes(0)) {
-      return `diff --git a/${relPath} b/${relPath}\nBinary file ${relPath} added\n`;
-    }
-    const lines = splitLinesTrimTrailing(buf.toString('utf8'));
-    const body = lines.map((l) => `+${l}`).join('\n');
-    return `diff --git a/${relPath} b/${relPath}\nnew file\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`;
-  } catch {
-    return '';
+  const res = readUntrackedFile(ws, relPath);
+  if (res.kind === 'missing') return '';
+  if (res.kind === 'oversized') {
+    return `diff --git a/${relPath} b/${relPath}\nnew file (skipped: >${MAX_UNTRACKED_FILE_BYTES} bytes)\n`;
   }
+  if (res.kind === 'binary') {
+    return `diff --git a/${relPath} b/${relPath}\nBinary file ${relPath} added\n`;
+  }
+  const lines = splitLinesTrimTrailing(res.buffer.toString('utf8'));
+  const body = lines.map((l) => `+${l}`).join('\n');
+  return `diff --git a/${relPath} b/${relPath}\nnew file\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`;
 }
 
 function splitGitDiffByFile(rawDiff) {
@@ -222,19 +213,14 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
 
   const changedFiles = Array.from(changedFilesSet).sort();
   const ignoredFiles = Array.from(ignoredSet).sort();
-  const headExists = hasHeadCommit(ws);
+  const tree = readWorkingTreeDiff(ws, { withNumstat: true, withDiff });
 
   let added = 0;
   let deleted = 0;
-  if (headExists) {
-    const stat = parseNumstat(runGit(ws, ['diff', '--numstat', 'HEAD']).stdout, ignoredSet);
+  for (const rawStat of tree.numstatOutputs) {
+    const stat = parseNumstat(rawStat, ignoredSet);
     added += stat.added;
     deleted += stat.deleted;
-  } else {
-    const staged = parseNumstat(runGit(ws, ['diff', '--numstat', '--cached']).stdout, ignoredSet);
-    const unstaged = parseNumstat(runGit(ws, ['diff', '--numstat']).stdout, ignoredSet);
-    added += staged.added + unstaged.added;
-    deleted += staged.deleted + unstaged.deleted;
   }
 
   for (const uf of untrackedFiles) {
@@ -257,7 +243,7 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
   }
 
   const summary = {
-    headExists,
+    headExists: tree.headExists,
     fileCount: changedFiles.length,
     changedFiles,
     ignoredFiles,
@@ -274,16 +260,8 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
   if (!withDiff) return summary;
 
   const fileDiffs = [];
-  if (headExists) {
-    const raw = runGit(ws, ['diff', 'HEAD']).stdout || '';
-    for (const sec of splitGitDiffByFile(raw)) {
-      if (sec.file && (ignoredSet.has(sec.file) || isIgnoredFile(sec.file))) continue;
-      fileDiffs.push(sec);
-    }
-  } else {
-    const raw1 = runGit(ws, ['diff', '--cached']).stdout || '';
-    const raw2 = runGit(ws, ['diff']).stdout || '';
-    for (const sec of [...splitGitDiffByFile(raw1), ...splitGitDiffByFile(raw2)]) {
+  for (const rawDiff of tree.diffOutputs) {
+    for (const sec of splitGitDiffByFile(rawDiff)) {
       if (sec.file && (ignoredSet.has(sec.file) || isIgnoredFile(sec.file))) continue;
       fileDiffs.push(sec);
     }

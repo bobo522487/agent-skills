@@ -5,10 +5,15 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { hasHeadCommit, isEffectiveCodeChange, parsePorcelainZ, runGit } from './lib/git-status.mjs';
+import {
+  isEffectiveCodeChange,
+  parsePorcelainZ,
+  readUntrackedFile,
+  readWorkingTreeDiff,
+  runGit,
+} from './lib/git-status.mjs';
 
 const DEFAULT_MAX_CONTINUES = 2;
-const MAX_HASH_FILE_BYTES = 512 * 1024;
 
 export function createFileStateStore(stateFile) {
   return {
@@ -65,15 +70,10 @@ function computeContentHash(ws, rawStatus, entries) {
   hash.update(rawStatus);
   hash.update('\0');
 
-  if (hasHeadCommit(ws)) {
-    const diffRes = runGit(ws, ['diff', 'HEAD'], { timeout: 3000 });
-    hash.update(diffRes.stdout || '');
-  } else {
-    const staged = runGit(ws, ['diff', '--cached'], { timeout: 3000 });
-    const unstaged = runGit(ws, ['diff'], { timeout: 3000 });
-    hash.update(staged.stdout || '');
+  const tree = readWorkingTreeDiff(ws, { withNumstat: false, withDiff: true, timeout: 3000 });
+  for (const diffOut of tree.diffOutputs) {
+    hash.update(diffOut);
     hash.update('\0');
-    hash.update(unstaged.stdout || '');
   }
 
   const untrackedCode = entries
@@ -85,15 +85,12 @@ function computeContentHash(ws, rawStatus, entries) {
     hash.update('\0');
     hash.update(rel);
     hash.update('\0');
-    try {
-      const abs = path.join(ws, rel);
-      const stat = fs.statSync(abs);
-      if (stat.isFile() && stat.size <= MAX_HASH_FILE_BYTES) {
-        hash.update(fs.readFileSync(abs));
-      } else {
-        hash.update(`${stat.size}:${Math.trunc(stat.mtimeMs)}`);
-      }
-    } catch {
+    const fileRes = readUntrackedFile(ws, rel);
+    if (fileRes.kind === 'text' || fileRes.kind === 'binary') {
+      hash.update(fileRes.buffer);
+    } else if (fileRes.kind === 'oversized') {
+      hash.update(`${fileRes.size}:${fileRes.mtimeMs}`);
+    } else {
       hash.update('missing');
     }
   }

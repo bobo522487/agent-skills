@@ -1,7 +1,11 @@
-// Shared Git status & effective-change filters for sdd-forge core.
+// Shared Git status, working-tree diff reader, untracked file guard, and effective-change filters.
 // Single source of truth for both stop-gate and review-scope.
 
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const MAX_UNTRACKED_FILE_BYTES = 512 * 1024;
 
 const IGNORED_FILE_PATTERNS = [
   /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|poetry\.lock|Gemfile\.lock|composer\.lock|go\.sum)$/,
@@ -56,4 +60,48 @@ export function isEffectiveCodeChange(file) {
   if (normalized.startsWith('.scratch/') || normalized.startsWith('docs/')) return false;
   if (/\.(md|txt)$/i.test(normalized)) return false;
   return true;
+}
+
+export function readUntrackedFile(ws, relPath, maxBytes = MAX_UNTRACKED_FILE_BYTES) {
+  try {
+    const abs = path.join(ws, relPath);
+    const stat = fs.statSync(abs);
+    if (!stat.isFile()) return { kind: 'missing', size: 0, mtimeMs: 0 };
+    if (stat.size > maxBytes) {
+      return { kind: 'oversized', size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+    }
+    const buffer = fs.readFileSync(abs);
+    if (buffer.includes(0)) {
+      return { kind: 'binary', buffer, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+    }
+    return { kind: 'text', buffer, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
+  } catch {
+    return { kind: 'missing', size: 0, mtimeMs: 0 };
+  }
+}
+
+export function readWorkingTreeDiff(ws, { withNumstat = false, withDiff = true, timeout = 5000 } = {}) {
+  const headExists = hasHeadCommit(ws);
+  const numstatOutputs = [];
+  const diffOutputs = [];
+
+  if (headExists) {
+    if (withNumstat) {
+      numstatOutputs.push(runGit(ws, ['diff', '--numstat', 'HEAD'], { timeout }).stdout || '');
+    }
+    if (withDiff) {
+      diffOutputs.push(runGit(ws, ['diff', 'HEAD'], { timeout }).stdout || '');
+    }
+  } else {
+    if (withNumstat) {
+      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '--cached'], { timeout }).stdout || '');
+      numstatOutputs.push(runGit(ws, ['diff', '--numstat'], { timeout }).stdout || '');
+    }
+    if (withDiff) {
+      diffOutputs.push(runGit(ws, ['diff', '--cached'], { timeout }).stdout || '');
+      diffOutputs.push(runGit(ws, ['diff'], { timeout }).stdout || '');
+    }
+  }
+
+  return { headExists, numstatOutputs, diffOutputs };
 }

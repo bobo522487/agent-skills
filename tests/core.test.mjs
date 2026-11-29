@@ -13,6 +13,8 @@ import {
   isEffectiveCodeChange,
   isIgnoredFile,
   parsePorcelainZ,
+  readUntrackedFile,
+  readWorkingTreeDiff,
 } from '../core/lib/git-status.mjs';
 import { computeReviewScope, matchHighRisk } from '../core/review-scope.mjs';
 import { clearUpdateCache, resolveCachePath } from '../core/update-check.mjs';
@@ -158,5 +160,41 @@ test('resolveCachePath honors SDD_FORGE_UPDATE_CACHE and clearUpdateCache remove
     assert.equal(fs.existsSync(target), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readUntrackedFile classifies text, binary, oversized, and missing files', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-untracked-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'a.txt'), 'hello', 'utf8');
+    fs.writeFileSync(path.join(dir, 'b.bin'), Buffer.from([1, 0, 2]));
+    fs.writeFileSync(path.join(dir, 'big.txt'), 'x'.repeat(64), 'utf8');
+
+    assert.equal(readUntrackedFile(dir, 'a.txt', 32).kind, 'text');
+    assert.equal(readUntrackedFile(dir, 'b.bin', 32).kind, 'binary');
+    assert.equal(readUntrackedFile(dir, 'big.txt', 32).kind, 'oversized');
+    assert.equal(readUntrackedFile(dir, 'nope.txt', 32).kind, 'missing');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readWorkingTreeDiff handles repos with and without HEAD', () => {
+  const noHead = makeTempGitRepo({ withCommit: false });
+  const withHead = makeTempGitRepo({ withCommit: true });
+  try {
+    fs.writeFileSync(path.join(noHead, 'a.js'), 'const a = 1;\n', 'utf8');
+    spawnSync('git', ['add', 'a.js'], { cwd: noHead, stdio: 'ignore' });
+    const r1 = readWorkingTreeDiff(noHead, { withNumstat: true, withDiff: true });
+    assert.equal(r1.headExists, false);
+    assert.equal(r1.diffOutputs.length, 2);
+
+    fs.writeFileSync(path.join(withHead, 'README.md'), '# changed\n', 'utf8');
+    const r2 = readWorkingTreeDiff(withHead, { withNumstat: true, withDiff: true });
+    assert.equal(r2.headExists, true);
+    assert.equal(r2.diffOutputs.length, 1);
+  } finally {
+    fs.rmSync(noHead, { recursive: true, force: true });
+    fs.rmSync(withHead, { recursive: true, force: true });
   }
 });
