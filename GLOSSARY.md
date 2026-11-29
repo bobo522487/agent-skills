@@ -1,6 +1,6 @@
 # Glossary
 
-> 本文件只承载本插件仓库的术语定义。流程真源见 `shared/rules/AGENTS.md` 与 `shared/skills/review-router/SKILL.md`；技能清单真源见 `cli/upstream-skills.mjs`。
+> 本文件只承载本插件仓库的术语定义。流程真源见 `shared/rules/AGENTS.md` 与 `shared/skills/review-router/SKILL.md`；技能清单真源见 `cli/upstream-skills.mjs`；各命题的可执行真源统一见下文「单一真源」，本文件不复述规则正文。
 
 ## 核心引擎（Core Engine）
 位于 `core/` 的零宿主耦合、零第三方依赖纯 ESM 确定性层。只接收工作区路径、注入的 `stateStore` 与可选 `bypassReason`，输出平台无关的领域 JSON，不读取宿主机专属环境变量或协议字段。
@@ -55,3 +55,12 @@
 
 ## 非阻塞更新提示（Non-Blocking Update Notice）
 会话启动时仅读取本地缓存给出新版本提示、绝不阻塞会话启动且绝不静默修改本地文件的通知机制。
+
+## 单一真源（Single Source of Truth）
+同一条规则、事实或决策只允许一处完整表述，其余位置只留指向该处的指针，禁止复述正文。本仓库真源映射：工作协议与流程＝`shared/rules/AGENTS.md`；按需流程＝`shared/skills/review-router/SKILL.md`；技能清单＝`cli/upstream-skills.mjs:10-25`；路由阈值与复杂度＝`core/review-scope.mjs:247-257`；钩子注册＝`adapters/antigravity/hooks.json`（DSH 见 `adapters/dsh/index.mjs`）；发布状态＝`adapters/antigravity/.antigravity-plugin/plugin.json` 与 GitHub Release；历史决策＝`docs/adr/`（不可变）。判据：改一条规则只需改一处；同一命题在两处以上出现完整表述即判为文档漂移。
+
+## 文档漂移（Documentation Drift）
+代码、脚本或配置已变而描述它的文档未同步，或同一规则在多份文档里出现互斥口径。裁决原则是代码即真相：以 `core/`、`cli/`、`adapters/` 下的代码与 manifest 为准，文档向代码对齐；ADR 属历史记录，不改写已 Accepted 的正文，只在状态行或「后续修订」段追加取代指针。反模式：每错补一条规则（应改为档案化）、重复同一句强调（制造漂移）、愿望式规则（应下沉为门禁或钩子）。
+
+## 常驻规则预算（Resident Rule Budget）
+每轮必然进入上下文的规则与术语受硬上限约束：`shared/rules/AGENTS.md` ≤ 50 行 / ≤ 8 KiB，`GLOSSARY.md` ≤ 80 行 / ≤ 8 KiB，常驻规则条数 ≤ 40。依据：Codex `AGENTS.md` 合并默认上限 32 KiB 且官方要求 keep it small；Claude Code 单文件目标 < 200 行；DSH 每链 65,536 字节且宽泛文件先被省略；arXiv:2607.19257 的受控实验显示 N=80 条同时生效规则时所有模型、格式、位置的完美遵循率归零，40 为其半程护栏，且 markdown 无可靠格式优势、格式本身带来 +22%~37% token 开销。新增常驻规则必须同时给出事故锚点或验证路径，并说明删掉哪一条。
