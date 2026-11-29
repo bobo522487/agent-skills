@@ -5,10 +5,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { assembleAntigravityBundle } from '../cli/hosts/antigravity.mjs';
-import { installDshHost } from '../cli/hosts/dsh.mjs';
-import { scaffoldWorkspace } from '../cli/index.mjs';
-import { patchAndVerifySkills, patchSkillFile } from '../cli/upstream-skills.mjs';
+import { antigravityAdapter, assembleAntigravityBundle } from '../cli/hosts/antigravity.mjs';
+import { dshAdapter, installDshHost } from '../cli/hosts/dsh.mjs';
+import { resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
+import { AUTO_INVOKE_SKILLS, patchAndVerifySkills, patchSkillFile } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,5 +83,32 @@ test('installDshHost atomically installs core + adapters/dsh + shared', () => {
     if (prev === undefined) delete process.env.DSH_PLUGINS_DIR;
     else process.env.DSH_PLUGINS_DIR = prev;
     fs.rmSync(dshRoot, { recursive: true, force: true });
+  }
+});
+
+test('host adapters expose uniform install/doctor interface and detect unpatched skills', () => {
+  assert.equal(resolveSelectedHosts('all').length, 2);
+  assert.throws(() => resolveSelectedHosts('unknown'), /Unsupported host/);
+
+  const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-doc-'));
+  try {
+    fs.mkdirSync(path.join(gemHome, 'config', 'plugins', 'sdd-forge', '.antigravity-plugin'), { recursive: true });
+    fs.writeFileSync(path.join(gemHome, 'config', 'plugins', 'sdd-forge', '.antigravity-plugin', 'plugin.json'), '{}', 'utf8');
+    for (const skill of AUTO_INVOKE_SKILLS) {
+      const dir = path.join(gemHome, 'config', 'skills', skill);
+      fs.mkdirSync(dir, { recursive: true });
+      const body = skill === 'implement' ? '---\nname: implement\ndisable-model-invocation: true\n---\n' : '---\nname: ok\n---\n';
+      fs.writeFileSync(path.join(dir, 'SKILL.md'), body, 'utf8');
+    }
+    const agyDoc = antigravityAdapter.doctor({ GEMINI_HOME: gemHome });
+    assert.equal(agyDoc.pluginInstalled, true);
+    assert.equal(agyDoc.autoInvokeHealthy, false);
+    assert.equal(agyDoc.skillIssues[0].skill, 'implement');
+    assert.equal(agyDoc.skillIssues[0].status, 'unpatched');
+
+    const dshDoc = dshAdapter.doctor({ DSH_PLUGINS_DIR: gemHome });
+    assert.equal(dshDoc.pluginInstalled, false);
+  } finally {
+    fs.rmSync(gemHome, { recursive: true, force: true });
   }
 });

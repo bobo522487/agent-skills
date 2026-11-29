@@ -4,12 +4,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clearUpdateCache } from '../core/update-check.mjs';
 import { runGit } from '../core/lib/git-status.mjs';
-import { installAntigravityHost } from './hosts/antigravity.mjs';
-import { installDshHost, resolveDshPluginDir } from './hosts/dsh.mjs';
+import { clearUpdateCache } from '../core/update-check.mjs';
+import { antigravityAdapter } from './hosts/antigravity.mjs';
+import { dshAdapter } from './hosts/dsh.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+export const HOST_ADAPTERS = {
+  antigravity: antigravityAdapter,
+  dsh: dshAdapter,
+};
+
+export function resolveSelectedHosts(hostArg) {
+  if (hostArg === 'all') return Object.values(HOST_ADAPTERS);
+  const adapter = HOST_ADAPTERS[hostArg];
+  if (!adapter) {
+    const supported = [...Object.keys(HOST_ADAPTERS), 'all'].join(', ');
+    throw new Error(`Unsupported host "${hostArg}". Supported: ${supported}`);
+  }
+  return [adapter];
+}
 
 export function scaffoldWorkspace(cwd = process.cwd(), { dryRun = false } = {}) {
   const top = runGit(cwd, ['rev-parse', '--show-toplevel']);
@@ -78,20 +93,9 @@ function main() {
   }
 
   if (cmd === 'install') {
-    const hosts = opts.host === 'all' ? ['antigravity', 'dsh'] : [opts.host];
-    const results = [];
-    for (const h of hosts) {
-      if (h === 'antigravity') {
-        results.push(installAntigravityHost(REPO_ROOT, opts));
-      } else if (h === 'dsh') {
-        results.push(installDshHost(REPO_ROOT, opts));
-      } else {
-        throw new Error(`Unsupported host "${h}". Supported: antigravity, dsh, all`);
-      }
-    }
-    if (!opts.dryRun) {
-      clearUpdateCache();
-    }
+    const adapters = resolveSelectedHosts(opts.host);
+    const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
+    if (!opts.dryRun) clearUpdateCache();
     if (opts.init) {
       results.push({ init: scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
     }
@@ -100,18 +104,9 @@ function main() {
   }
 
   if (cmd === 'doctor') {
-    const dshDir = resolveDshPluginDir();
-    process.stdout.write(
-      `${JSON.stringify(
-        {
-          repoRoot: REPO_ROOT,
-          dshPluginDir: dshDir,
-          dshInstalled: fs.existsSync(path.join(dshDir, 'adapters', 'dsh', 'index.mjs')),
-        },
-        null,
-        2
-      )}\n`
-    );
+    const adapters = resolveSelectedHosts(opts.host === 'antigravity' && !process.argv.includes('--host') ? 'all' : opts.host);
+    const hosts = adapters.map((adapter) => adapter.doctor(process.env));
+    process.stdout.write(`${JSON.stringify({ repoRoot: REPO_ROOT, hosts }, null, 2)}\n`);
     return;
   }
 
@@ -119,7 +114,7 @@ function main() {
     'Usage:\n' +
       '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
       '  sdd-forge install --host antigravity|dsh|all [--with-deep-modules] [--with-fast] [--init] [--dry-run]\n' +
-      '  sdd-forge doctor\n'
+      '  sdd-forge doctor [--host antigravity|dsh|all]\n'
   );
 }
 

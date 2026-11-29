@@ -1,25 +1,13 @@
-// Antigravity host installer: assembles a clean plugin bundle, validates with `agy plugin validate --strict`,
-// and atomically replaces the installed plugin.
+// Antigravity host adapter: bundle assembly, strict validation install, and local doctor diagnostics.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getSkillCandidateFiles } from '../../adapters/antigravity/lib/runtime.mjs';
+import { getPluginCandidates, getSkillCandidateFiles } from '../../adapters/antigravity/lib/runtime.mjs';
+import { hasFrontmatterKey } from '../../core/lib/frontmatter.mjs';
+import { copyDir } from '../lib/staging.mjs';
 import { AUTO_INVOKE_SKILLS, installUpstreamSkills, patchAndVerifySkills } from '../upstream-skills.mjs';
-
-function copyDir(src, dest) {
-  fs.mkdirSync(dest, { recursive: true });
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const s = path.join(src, entry.name);
-    const d = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      copyDir(s, d);
-    } else if (entry.isFile()) {
-      fs.copyFileSync(s, d);
-    }
-  }
-}
 
 export function assembleAntigravityBundle(repoRoot, destDir) {
   const agyDir = path.join(repoRoot, 'adapters', 'antigravity');
@@ -81,3 +69,38 @@ export function installAntigravityHost(repoRoot, { withDeepModules = false, with
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
+
+export function doctorAntigravityHost(env = process.env) {
+  const pluginDir = getPluginCandidates('sdd-forge', env).find((dir) =>
+    fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
+  );
+
+  const skillIssues = [];
+  for (const skill of AUTO_INVOKE_SKILLS) {
+    const existing = getSkillCandidateFiles(skill, env).filter((f) => fs.existsSync(f));
+    if (existing.length === 0) {
+      skillIssues.push({ skill, status: 'missing' });
+      continue;
+    }
+    for (const file of existing) {
+      const raw = fs.readFileSync(file, 'utf8');
+      if (hasFrontmatterKey(raw, 'disable-model-invocation')) {
+        skillIssues.push({ skill, status: 'unpatched', file });
+      }
+    }
+  }
+
+  return {
+    host: 'antigravity',
+    pluginInstalled: Boolean(pluginDir),
+    pluginDir: pluginDir || null,
+    autoInvokeHealthy: skillIssues.length === 0,
+    skillIssues,
+  };
+}
+
+export const antigravityAdapter = {
+  name: 'antigravity',
+  install: installAntigravityHost,
+  doctor: doctorAntigravityHost,
+};

@@ -1,22 +1,9 @@
-// DeepSeek Harness (DSH) Cordis plugin installer.
-// Installs core/ + adapters/dsh/ + shared/ into the DSH plugin directory.
+// DeepSeek Harness (DSH) Cordis plugin installer & doctor diagnostics.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-
-function copyDir(src, dest) {
-  fs.mkdirSync(dest, { recursive: true });
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const s = path.join(src, entry.name);
-    const d = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      copyDir(s, d);
-    } else if (entry.isFile()) {
-      fs.copyFileSync(s, d);
-    }
-  }
-}
+import { atomicInstallDir, copyDir } from '../lib/staging.mjs';
 
 export function resolveDshPluginDir(env = process.env) {
   const base = env.DSH_PLUGINS_DIR || path.join(os.homedir(), '.dsh', 'plugins');
@@ -29,20 +16,28 @@ export function installDshHost(repoRoot, { dryRun = false } = {}) {
     return { host: 'dsh', targetDir, dryRun: true };
   }
 
-  const tmpDir = `${targetDir}.staging-${process.pid}`;
-  fs.rmSync(tmpDir, { recursive: true, force: true });
-  try {
+  atomicInstallDir(targetDir, (tmpDir) => {
     copyDir(path.join(repoRoot, 'core'), path.join(tmpDir, 'core'));
     copyDir(path.join(repoRoot, 'adapters', 'dsh'), path.join(tmpDir, 'adapters', 'dsh'));
     copyDir(path.join(repoRoot, 'shared'), path.join(tmpDir, 'shared'));
     fs.copyFileSync(path.join(repoRoot, 'package.json'), path.join(tmpDir, 'package.json'));
-
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(targetDir), { recursive: true });
-    fs.renameSync(tmpDir, targetDir);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+  });
 
   return { host: 'dsh', targetDir, installed: true };
 }
+
+export function doctorDshHost(env = process.env) {
+  const targetDir = resolveDshPluginDir(env);
+  const installed = fs.existsSync(path.join(targetDir, 'adapters', 'dsh', 'index.mjs'));
+  return {
+    host: 'dsh',
+    pluginInstalled: installed,
+    pluginDir: targetDir,
+  };
+}
+
+export const dshAdapter = {
+  name: 'dsh',
+  install: installDshHost,
+  doctor: doctorDshHost,
+};
