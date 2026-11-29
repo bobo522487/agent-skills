@@ -13,15 +13,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Syntax and JSON checks
+      - name: Syntax, JSON, and Frontmatter checks
         run: |
-          bash -n install.sh
-          node --check scripts/lib/hook-io.mjs
-          node --check scripts/lib/git-status.mjs
-          node --check scripts/session-start.mjs
-          node --check scripts/stop-verify.mjs
-          node --check scripts/review-scope.mjs
-          node -e 'JSON.parse(require("fs").readFileSync(".antigravity-plugin/plugin.json", "utf8"))'
-          node -e 'JSON.parse(require("fs").readFileSync("hooks.json", "utf8"))'
+          find core adapters cli tests -name '*.mjs' -print0 | xargs -0 -n1 node --check
+          node -e 'JSON.parse(require("fs").readFileSync("package.json", "utf8"))'
+          node -e 'JSON.parse(require("fs").readFileSync("adapters/antigravity/.antigravity-plugin/plugin.json", "utf8"))'
+          node -e 'JSON.parse(require("fs").readFileSync("adapters/antigravity/hooks.json", "utf8"))'
+          node -e '
+            import("./core/lib/frontmatter.mjs").then(({ getFrontmatterField }) => {
+              const fs = require("fs");
+              for (const f of ["shared/agents/standards-reviewer.md", "shared/agents/spec-reviewer.md"]) {
+                const s = fs.readFileSync(f, "utf8");
+                if (getFrontmatterField(s, "commandExecutionPolicy") !== "off") {
+                  throw new Error(f + " must set commandExecutionPolicy: off");
+                }
+              }
+              const rr = fs.readFileSync("shared/skills/review-router/SKILL.md", "utf8");
+              if (!getFrontmatterField(rr, "name") || !getFrontmatterField(rr, "description")) {
+                throw new Error("review-router SKILL.md missing name or description");
+              }
+            });
+          '
       - name: Run unit & integration tests
         run: node --test tests/*.test.mjs

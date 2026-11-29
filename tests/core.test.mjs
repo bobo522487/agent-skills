@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import {
+  getFrontmatterField,
+  hasFrontmatterKey,
+  removeFrontmatterKey,
+} from '../core/lib/frontmatter.mjs';
+import {
+  isEffectiveCodeChange,
+  isIgnoredFile,
+  parsePorcelainZ,
+} from '../core/lib/git-status.mjs';
+import { computeReviewScope, matchHighRisk } from '../core/review-scope.mjs';
+import {
+  createMemoryStateStore,
+  detectRunner,
+  evaluateStopGate,
+  inspectWorkspaceChanges,
+} from '../core/stop-gate.mjs';
+
+function makeTempGitRepo({ withCommit = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-core-test-'));
+  spawnSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+  spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir, stdio: 'ignore' });
+  spawnSync('git', ['config', 'user.name', 'Test'], { cwd: dir, stdio: 'ignore' });
+  if (withCommit) {
+    fs.writeFileSync(path.join(dir, 'README.md'), '# init\n', 'utf8');
+    spawnSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    spawnSync('git', ['commit', '-m', 'init'], { cwd: dir, stdio: 'ignore' });
+  }
+  return dir;
+}
+
+test('parsePorcelainZ handles renames, spaces, UTF-8, and untracked files', () => {
+  const raw = 'M  src/a.js\0R  new name.ts\0old name.ts\0?? docs/中文.md\0';
+  const parsed = parsePorcelainZ(raw);
+  assert.equal(parsed.length, 3);
+  assert.deepEqual(parsed[1], {
+    xy: 'R ',
+    file: 'new name.ts',
+    origFile: 'old name.ts',
+    untracked: false,
+  });
+  assert.equal(parsed[2].untracked, true);
+});
+
+test('isIgnoredFile and isEffectiveCodeChange share lockfile/doc filtering truth', () => {
+  assert.equal(isIgnoredFile('pnpm-lock.yaml'), true);
+  assert.equal(isIgnoredFile('dist/app.min.js'), true);
+  assert.equal(isEffectiveCodeChange('package-lock.json'), false);
+  assert.equal(isEffectiveCodeChange('docs/architecture.md'), false);
+  assert.equal(isEffectiveCodeChange('.scratch/feat/spec.md'), false);
+  assert.equal(isEffectiveCodeChange('src/index.ts'), true);
+});
+
+test('frontmatter parser removes single-line and multiline keys cleanly without sed', () => {
+  const sample = '---\nname: implement\ndisable-model-invocation: true\ndescription: Run impl\n---\n# Body\n';
+  assert.equal(hasFrontmatterKey(sample, 'disable-model-invocation'), true);
+  assert.equal(getFrontmatterField(sample, 'name'), 'implement');
+
+  const { content, changed } = removeFrontmatterKey(sample, 'disable-model-invocation');
+  assert.equal(changed, true);
+  assert.equal(hasFrontmatterKey(content, 'disable-model-invocation'), false);
+  assert.match(content, /^---\nname: implement\ndescription: Run impl\n---\n# Body\n$/);
+});
+
+test('matchHighRisk catches camelCase auth and proto while avoiding author.ts and .env.example', () => {
+  const hits = matchHighRisk([
+    'src/author.ts',
+    '.env.example',
+    'src/useAuth.ts',
+    'api/user.proto',
+  ]);
+  assert.deepEqual(
+    hits.map((h) => h.file),
+    ['src/useAuth.ts', 'api/user.proto']
+  );
+});
+
+test('computeReviewScope ignores lockfiles, counts renames once, and works without HEAD', () => {
+  const dir = makeTempGitRepo({ withCommit: false });
+  try {
+    fs.writeFileSync(path.join(dir, 'package-lock.json'), '{\n'.repeat(500), 'utf8');
+    fs.writeFileSync(path.join(dir, 'app.js'), 'console.log(1);\n', 'utf8');
+    const scope = computeReviewScope(dir, { withDiff: true, maxDiffLines: 100 });
+    assert.equal(scope.headExists, false);
+    assert.deepEqual(scope.changedFiles, ['app.js']);
+    assert.deepEqual(scope.ignoredFiles, ['package-lock.json']);
+    assert.equal(scope.route, 'single-axis');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('evaluateStopGate ignores lockfile-only changes, hashes 1-line edits, and caps at 2 blocks', () => {
+  const dir = makeTempGitRepo({ withCommit: true });
+  try {
+    // 1. Lockfile-only change must NOT trigger lint:boundaries
+    fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n', 'utf8');
+    const lockRes = evaluateStopGate({ cwd: dir, stateStore: createMemoryStateStore() });
+    assert.equal(lockRes.decision, 'allow');
+    assert.equal(lockRes.reason, 'no-code-changes');
+
+    fs.rmSync(path.join(dir, 'pnpm-lock.yaml'));
+    // 2. Failing lint:boundaries blocks at most 2 times even when line count changes
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'const a = 1;\n', 'utf8');
+    const store = createMemoryStateStore();
+
+    const r1 = evaluateStopGate({ cwd: dir, stateStore: store, isFreshTurn: false });
+    assert.equal(r1.decision, 'continue');
+    assert.equal(r1.count, 1);
+
+    const h1 = inspectWorkspaceChanges(dir).contentHash;
+    fs.writeFileSync(path.join(dir, 'index.js'), 'const a = 2;\nconst b = 3;\n', 'utf8');
+    const h2 = inspectWorkspaceChanges(dir).contentHash;
+    assert.notEqual(h1, h2);
+
+    const r2 = evaluateStopGate({ cwd: dir, stateStore: store, isFreshTurn: false });
+    assert.equal(r2.decision, 'continue');
+    assert.equal(r2.count, 2);
+
+    const r3 = evaluateStopGate({ cwd: dir, stateStore: store, isFreshTurn: false });
+    assert.equal(r3.decision, 'allow');
+    assert.equal(r3.reason, 'max-continues-reached');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('detectRunner resolves packageManager field and lockfiles', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-runner-'));
+  try {
+    assert.equal(detectRunner(dir, { packageManager: 'pnpm@9.0.0' }).bin, 'pnpm');
+    fs.writeFileSync(path.join(dir, 'yarn.lock'), '', 'utf8');
+    assert.equal(detectRunner(dir, {}).bin, 'yarn');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

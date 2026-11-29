@@ -1,0 +1,26 @@
+{
+  "name": "sdd-forge",
+  "version": "0.8.0",
+  "description": "Kernel-decoupled SDD workflow for Antigravity and DeepSeek Harness (DSH): deterministic core, thin host adapters, physically read-only dual-axis review, and zero-dep CLI.",
+  "type": "module",
+  "bin": {
+    "sdd-forge": "./cli/index.mjs"
+  },
+  "exports": {
+    "./core/git-status": "./core/lib/git-status.mjs",
+    "./core/frontmatter": "./core/lib/frontmatter.mjs",
+    "./core/workspace-index": "./core/workspace-index.mjs",
+    "./core/review-scope": "./core/review-scope.mjs",
+    "./core/stop-gate": "./core/stop-gate.mjs",
+    "./core/update-check": "./core/update-check.mjs",
+    "./adapters/dsh": "./adapters/dsh/index.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bobo522487/agent-skills.git"
+  },
+  "license": "MIT"
+}

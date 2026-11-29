@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { assembleAntigravityBundle } from '../cli/hosts/antigravity.mjs';
+import { installDshHost } from '../cli/hosts/dsh.mjs';
+import { scaffoldWorkspace } from '../cli/index.mjs';
+import { patchAndVerifySkills, patchSkillFile } from '../cli/upstream-skills.mjs';
+import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('scaffoldWorkspace writes 3 templates to git root from nested subdir and is idempotent', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-cli-init-'));
+  try {
+    spawnSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
+    const sub = path.join(dir, 'packages', 'app');
+    fs.mkdirSync(sub, { recursive: true });
+
+    const r1 = scaffoldWorkspace(sub);
+    assert.equal(r1.actions.filter((a) => a.status === 'add').length, 3);
+    assert.equal(fs.existsSync(path.join(dir, 'docs', 'constitution.md')), true);
+
+    fs.writeFileSync(path.join(dir, 'docs', 'architecture.md'), 'CUSTOM\n', 'utf8');
+    const r2 = scaffoldWorkspace(sub);
+    assert.equal(r2.actions.every((a) => a.status === 'skip'), true);
+    assert.equal(fs.readFileSync(path.join(dir, 'docs', 'architecture.md'), 'utf8'), 'CUSTOM\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('patchSkillFile & patchAndVerifySkills strip disable-model-invocation and fail loudly if missing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-cli-patch-'));
+  try {
+    const file = path.join(dir, 'SKILL.md');
+    fs.writeFileSync(
+      file,
+      '---\nname: implement\ndisable-model-invocation: true\n---\n# Impl\n',
+      'utf8'
+    );
+    const res = patchSkillFile(file);
+    assert.equal(res.status, 'patched');
+    const updated = fs.readFileSync(file, 'utf8');
+    assert.equal(hasFrontmatterKey(updated, 'disable-model-invocation'), false);
+
+    assert.throws(
+      () => patchAndVerifySkills(['missing-skill'], () => [path.join(dir, 'nope', 'SKILL.md')]),
+      /not found/
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('assembleAntigravityBundle creates self-contained plugin bundle with valid hooks.json', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-bundle-'));
+  try {
+    assembleAntigravityBundle(REPO_ROOT, out);
+    assert.equal(fs.existsSync(path.join(out, '.antigravity-plugin', 'plugin.json')), true);
+    assert.equal(fs.existsSync(path.join(out, 'hooks.json')), true);
+    assert.equal(fs.existsSync(path.join(out, 'core', 'stop-gate.mjs')), true);
+    assert.equal(fs.existsSync(path.join(out, 'rules', 'AGENTS.md')), true);
+    assert.equal(fs.existsSync(path.join(out, 'adapters', 'dsh')), false);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('installDshHost atomically installs core + adapters/dsh + shared', () => {
+  const dshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-inst-'));
+  const prev = process.env.DSH_PLUGINS_DIR;
+  process.env.DSH_PLUGINS_DIR = dshRoot;
+  try {
+    const res = installDshHost(REPO_ROOT);
+    assert.equal(res.installed, true);
+    assert.equal(fs.existsSync(path.join(res.targetDir, 'adapters', 'dsh', 'index.mjs')), true);
+    assert.equal(fs.existsSync(path.join(res.targetDir, 'core', 'review-scope.mjs')), true);
+  } finally {
+    if (prev === undefined) delete process.env.DSH_PLUGINS_DIR;
+    else process.env.DSH_PLUGINS_DIR = prev;
+    fs.rmSync(dshRoot, { recursive: true, force: true });
+  }
+});

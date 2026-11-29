@@ -1,5 +1,4 @@
-'use strict';
-// Shared fail-open stdin & workspace resolution for Antigravity hook scripts.
+// Shared fail-open stdin & workspace resolution for Antigravity hook adapters.
 
 import fs from 'node:fs';
 import path from 'node:path';

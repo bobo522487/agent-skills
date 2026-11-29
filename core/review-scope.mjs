@@ -1,36 +1,22 @@
-#!/usr/bin/env node
-'use strict';
-// Deterministic review scope & complexity calculator for /review-router.
-// Usage: node scripts/review-scope.mjs [--cwd <dir>] [--with-diff] [--max-diff-lines <N>]
+// Deterministic review scope & complexity calculator (host-agnostic core).
+// Usage (CLI): node core/review-scope.mjs [--cwd <dir>] [--with-diff] [--max-diff-lines <N>]
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasHeadCommit, parsePorcelainZ, runGit } from './lib/git-status.mjs';
-
-const IGNORED_FILE_PATTERNS = [
-  /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|poetry\.lock|Gemfile\.lock|composer\.lock|go\.sum)$/,
-  /\.min\.(js|css)$/i,
-];
+import { hasHeadCommit, isIgnoredFile, parsePorcelainZ, runGit } from './lib/git-status.mjs';
 
 const ENV_EXAMPLE_PATTERN = /(^|\/)\.env\.(example|sample|template|dist)$/i;
 
 const HIGH_RISK_RULES = [
-  {
-    category: 'DB 迁移',
-    pattern: /(^|\/)(migrations?|prisma\/migrations|drizzle)\//i,
-  },
-  {
-    category: 'DB 迁移',
-    pattern: /\.sql$/i,
-  },
+  { category: 'DB 迁移', pattern: /(^|\/)(migrations?|prisma\/migrations|drizzle)\//i },
+  { category: 'DB 迁移', pattern: /\.sql$/i },
   {
     category: '鉴权',
     pattern: /(^|[\/._-])(auth|oauth|jwt|rbac|acl|session|security|permissions?)([\/._-]|$)/i,
   },
   {
     category: '鉴权',
-    // Case-sensitive camelCase match: catches useAuth.ts, authMiddleware.ts, AuthGuard.tsx without matching author.ts.
     pattern: /(^|[\/._-]|(?<=[a-z]))(auth|Auth|oauth|OAuth|jwt|JWT|rbac|RBAC|acl|ACL|session|Session|security|Security|permission|Permission|permissions|Permissions)($|[\/._-]|(?=[A-Z]))/,
   },
   {
@@ -50,11 +36,7 @@ const HIGH_RISK_RULES = [
 
 const MAX_UNTRACKED_BYTES = 512 * 1024;
 
-export function isIgnoredFile(file) {
-  if (!file) return false;
-  const normalized = file.replace(/\\/g, '/');
-  return IGNORED_FILE_PATTERNS.some((p) => p.test(normalized));
-}
+export { isIgnoredFile };
 
 function splitLinesTrimTrailing(text) {
   if (!text) return [];
@@ -152,7 +134,6 @@ function allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines) {
     };
   }
 
-  // Fair per-file budget: guarantee every changed file gets represented (high-risk & code first).
   const count = lineArrays.length;
   const allocations = new Array(count).fill(0);
   let remaining = maxDiffLines;
@@ -231,7 +212,6 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
       ignoredSet.add(e.file);
       continue;
     }
-    // Count a rename once (using destination path), while checking both paths for high-risk.
     changedFilesSet.add(e.file);
     riskCheckSet.add(e.file);
     if (e.origFile && !isIgnoredFile(e.origFile)) {

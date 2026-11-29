@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { apply, buildReviewPlan } from '../adapters/dsh/index.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function runHook(relPath, stdinObj, env = {}) {
+  return spawnSync(process.execPath, [path.join(REPO_ROOT, relPath)], {
+    input: typeof stdinObj === 'string' ? stdinObj : JSON.stringify(stdinObj),
+    encoding: 'utf8',
+    env: { ...process.env, SDD_FORGE_NO_UPDATE_CHECK: '1', ...env },
+  });
+}
+
+test('antigravity session-start fails open on malformed stdin and injects workspace assets', () => {
+  const bad = runHook('adapters/antigravity/hooks/session-start.mjs', '{broken-json');
+  assert.equal(bad.status, 0);
+  assert.deepEqual(JSON.parse(bad.stdout), {});
+
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-ss-'));
+  try {
+    fs.mkdirSync(path.join(ws, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'docs', 'architecture.md'), '# Arch\n', 'utf8');
+    const ok = runHook('adapters/antigravity/hooks/session-start.mjs', { workspacePaths: [ws] });
+    assert.equal(ok.status, 0);
+    const out = JSON.parse(ok.stdout);
+    const msg = out.injectSteps[0].systemMessage.systemMessage;
+    assert.match(msg, /docs\/architecture\.md/);
+    assert.match(msg, /review-scope\.mjs/);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test('antigravity stop-verify bypasses when agy-fast manifest is detected', () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-fast-'));
+  try {
+    spawnSync('git', ['init'], { cwd: ws, stdio: 'ignore' });
+    fs.writeFileSync(
+      path.join(ws, 'package.json'),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'exit 1' } }),
+      'utf8'
+    );
+    fs.mkdirSync(path.join(ws, '.agents', 'plugins', 'agy-fast'), { recursive: true });
+    fs.writeFileSync(path.join(ws, '.agents', 'plugins', 'agy-fast', 'plugin.json'), '{}', 'utf8');
+
+    const res = runHook('adapters/antigravity/hooks/stop-verify.mjs', { workspacePaths: [ws] });
+    assert.equal(res.status, 0);
+    assert.deepEqual(JSON.parse(res.stdout), { decision: 'allow' });
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test('DSH Cordis adapter injects workspace, runs in-process turn-stopping, and surfaces read-only degradation', async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-'));
+  try {
+    spawnSync('git', ['init'], { cwd: ws, stdio: 'ignore' });
+    fs.mkdirSync(path.join(ws, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(ws, 'docs', 'architecture.md'), '# Arch\n', 'utf8');
+    fs.writeFileSync(
+      path.join(ws, 'package.json'),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 1;\n', 'utf8');
+
+    const injected = [];
+    const handlers = {};
+    const tools = {};
+
+    apply(
+      {
+        cwd: ws,
+        agent: { inject: (msg) => injected.push(msg) },
+        on: (evt, fn) => {
+          handlers[evt] = fn;
+        },
+        tools: {
+          register: (tool) => {
+            tools[tool.name] = tool;
+          },
+        },
+      },
+      { cwd: ws }
+    );
+
+    assert.equal(injected.length, 1);
+    assert.match(injected[0], /docs\/architecture\.md/);
+
+    const stop1 = handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    assert.equal(stop1.decision, 'continue');
+    assert.equal(stop1.count, 1);
+
+    const stop2 = handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    assert.equal(stop2.decision, 'continue');
+    assert.equal(stop2.count, 2);
+
+    const stop3 = handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    assert.equal(stop3.decision, 'allow');
+
+    const degraded = await tools.sdd_review_scope.execute({ cwd: ws });
+    assert.equal(degraded.readOnlyMode, 'single-session-degraded');
+    assert.match(degraded.isolationHeader, /未启用（宿主不支持/);
+
+    const isolated = buildReviewPlan(ws, { hasReadOnlySubagents: true });
+    assert.equal(isolated.readOnlyMode, 'subagent-isolated');
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

@@ -1,7 +1,12 @@
-'use strict';
-// Shared Git status & process helpers for sdd-forge scripts.
+// Shared Git status & effective-change filters for sdd-forge core.
+// Single source of truth for both stop-gate and review-scope.
 
 import { spawnSync } from 'node:child_process';
+
+const IGNORED_FILE_PATTERNS = [
+  /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|poetry\.lock|Gemfile\.lock|composer\.lock|go\.sum)$/,
+  /\.min\.(js|css)$/i,
+];
 
 export function runGit(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
   return spawnSync('git', args, {
@@ -29,7 +34,6 @@ export function parsePorcelainZ(raw) {
     const xy = token.slice(0, 2);
     const file = token.slice(3).replace(/\\/g, '/');
     let origFile = '';
-    // In -z mode, renames ('R') and copies ('C') emit the original path as the next NUL token.
     if (xy.includes('R') || xy.includes('C')) {
       origFile = (tokens[i + 1] || '').replace(/\\/g, '/');
       i += 1;
@@ -37,4 +41,19 @@ export function parsePorcelainZ(raw) {
     entries.push({ xy, file, origFile, untracked: xy === '??' });
   }
   return entries;
+}
+
+export function isIgnoredFile(file) {
+  if (!file) return false;
+  const normalized = file.replace(/\\/g, '/');
+  return IGNORED_FILE_PATTERNS.some((p) => p.test(normalized));
+}
+
+export function isEffectiveCodeChange(file) {
+  if (!file) return false;
+  const normalized = file.replace(/\\/g, '/');
+  if (isIgnoredFile(normalized)) return false;
+  if (normalized.startsWith('.scratch/') || normalized.startsWith('docs/')) return false;
+  if (/\.(md|txt)$/i.test(normalized)) return false;
+  return true;
 }
