@@ -15,3 +15,9 @@ Antigravity 第三方 GitHub 插件不像官方 Marketplace 插件那样支持�
 ## 权衡与后果
 - **收益**：用户只记一条命令即可完成安装与全链路升级；`SessionStart` 零网络阻塞；暂存校验后替换杜绝断网导致的半残卸载；`patch_behavior` 永不因上游更新丢失。
 - **代价**：维护者发版时需同步更新 `plugin.json` 版本号并打 Tag 发 Release；用户收到提示后需手动执行一次升级命令并重启 Agent。
+
+## 后续修订（2026-11-29）
+- 按 ADR-0005 与 ADR-0006 约定，本 ADR 正文保持不可变，当前生效口径已由 `v0.8.0` 取代：
+  - 安装与升级入口改为零依赖 Node CLI：`npx github:bobo522487/agent-skills install`（见 `cli/index.mjs`），原 `install.sh` 已移除。
+  - 更新检查缓存路径迁至 `~/.sdd-forge/update-cache.json`（见 `core/update-check.mjs`），异步刷新已内联至 `adapters/antigravity/hooks/session-start.mjs --refresh-update`，原 `scripts/check-update.mjs` 已移除。
+  - 宿主插件目录替换与全局技能补丁均已补齐备份回滚（见 `cli/lib/staging.mjs`、`cli/hosts/antigravity.mjs`、`cli/upstream-skills.mjs`），`package.json` 与 `plugin.json` 版本一致性由 `tests/drift.test.mjs` 自动校验。

@@ -6,6 +6,9 @@
   "bin": {
     "sdd-forge": "./cli/index.mjs"
   },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
   "exports": {
     ".": "./adapters/dsh/index.mjs",
     "./core/git-status": "./core/lib/git-status.mjs",
@@ -34,7 +37,8 @@
     "cordis.patch.yml",
     "locale",
     "icon.svg",
-    "package.json"
+    "package.json",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=20.0.0"

@@ -220,3 +220,164 @@ test('cli runs when invoked through a symlinked bin entry', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+import { atomicInstallDir } from '../cli/lib/staging.mjs';
+import { installAntigravityHost } from '../cli/hosts/antigravity.mjs';
+import { CliUsageError, parseCliArgs } from '../cli/index.mjs';
+
+test('atomicInstallDir rolls back previous installation when swap rename fails', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-stage-rb-'));
+  const target = path.join(root, 'sdd-forge');
+  try {
+    fs.mkdirSync(target, { recursive: true });
+    fs.writeFileSync(path.join(target, 'marker.txt'), 'v-old', 'utf8');
+
+    let calls = 0;
+    const failingRename = (src, dest) => {
+      calls += 1;
+      if (calls === 2) {
+        const err = new Error('EBUSY simulated');
+        err.code = 'EBUSY';
+        throw err;
+      }
+      return fs.renameSync(src, dest);
+    };
+
+    assert.throws(
+      () =>
+        atomicInstallDir(
+          target,
+          (tmpDir) => {
+            fs.mkdirSync(tmpDir, { recursive: true });
+            fs.writeFileSync(path.join(tmpDir, 'marker.txt'), 'v-new', 'utf8');
+          },
+          { renameSync: failingRename }
+        ),
+      /EBUSY simulated/
+    );
+
+    assert.equal(fs.readFileSync(path.join(target, 'marker.txt'), 'utf8'), 'v-old');
+    assert.equal(
+      fs.readdirSync(root).some((name) => name.includes('.staging-') || name.includes('.bak-')),
+      false
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('installAntigravityHost restores previous plugin when install fails after uninstall', () => {
+  const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-rb-'));
+  const existing = path.join(gemHome, 'config', 'plugins', 'sdd-forge');
+  try {
+    fs.mkdirSync(path.join(existing, '.antigravity-plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(existing, '.antigravity-plugin', 'plugin.json'),
+      JSON.stringify({ version: '0.7.0' }),
+      'utf8'
+    );
+
+    const calls = [];
+    const spawn = (cmd, args) => {
+      calls.push([cmd, ...args]);
+      if (args[1] === 'install' && !args[2].includes('bak-')) {
+        return { status: 1, stdout: '', stderr: 'disk full' };
+      }
+      return { status: 0, stdout: '', stderr: '' };
+    };
+
+    assert.throws(
+      () =>
+        installAntigravityHost(REPO_ROOT, {
+          env: { GEMINI_HOME: gemHome },
+          spawn,
+          skipUpstream: true,
+        }),
+      /previous sdd-forge installation restored/
+    );
+
+    const restoreCall = calls.find((c) => c[2] === 'install' && c[3].includes('bak-'));
+    assert.ok(restoreCall, 'expected rollback install from backup dir');
+  } finally {
+    fs.rmSync(gemHome, { recursive: true, force: true });
+  }
+});
+
+test('patchAndVerifySkills is transactional and rolls back earlier files on mid-batch failure', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-patch-tx-'));
+  try {
+    const f1 = path.join(dir, 's1', 'SKILL.md');
+    const f2 = path.join(dir, 's2', 'SKILL.md');
+    fs.mkdirSync(path.dirname(f1), { recursive: true });
+    fs.mkdirSync(path.dirname(f2), { recursive: true });
+    const orig1 = '---\nname: s1\ndisable-model-invocation: true\n---\n# S1\n';
+    const orig2 = '---\nname: s2\ndisable-model-invocation: true\n---\n# S2\n';
+    fs.writeFileSync(f1, orig1, 'utf8');
+    fs.writeFileSync(f2, orig2, 'utf8');
+
+    // Case 1: missing third skill aborts in Phase 1 before touching f1/f2.
+    assert.throws(
+      () =>
+        patchAndVerifySkills(['s1', 's2', 'missing'], (s) => [path.join(dir, s, 'SKILL.md')]),
+      /not found/
+    );
+    assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
+    assert.equal(fs.readFileSync(f2, 'utf8'), orig2);
+
+    // Case 2: write failure on s2 rolls back s1 to its original content.
+    let writeCount = 0;
+    assert.throws(
+      () =>
+        patchAndVerifySkills(['s1', 's2'], (s) => [path.join(dir, s, 'SKILL.md')], {
+          writeFileSync: (p, data, enc) => {
+            writeCount += 1;
+            if (writeCount === 2) throw new Error('EACCES simulated');
+            return fs.writeFileSync(p, data, enc);
+          },
+        }),
+      /EACCES simulated/
+    );
+    assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
+    assert.equal(fs.readFileSync(f2, 'utf8'), orig2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI honors --host=antigravity in doctor, supports --help/--version, and rejects unknown flags with exit 2', () => {
+  assert.throws(() => parseCliArgs(['install', '--hosst', 'dsh']), CliUsageError);
+
+  const doc = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host=antigravity'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(doc.status, 0, doc.stderr);
+  const parsedDoc = JSON.parse(doc.stdout);
+  assert.equal(parsedDoc.hosts.length, 1);
+  assert.equal(parsedDoc.hosts[0].host, 'antigravity');
+
+  const help = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'install', '--help'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /^Usage:/);
+
+  const ver = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'cli', 'index.mjs'), '--version'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(ver.status, 0);
+  assert.match(ver.stdout.trim(), /^\d+\.\d+\.\d+$/);
+
+  const bad = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'install', '--hosst', 'dsh'],
+    { encoding: 'utf8' }
+  );
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /Unknown argument "--hosst"/);
+});

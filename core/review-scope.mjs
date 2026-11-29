@@ -12,6 +12,8 @@ import {
   runGit,
 } from './lib/git-status.mjs';
 
+export const ROUTE_THRESHOLDS = Object.freeze({ singleAxisMax: 3, highRiskMin: 7 });
+
 const ENV_EXAMPLE_PATTERN = /(^|\/)\.env\.(example|sample|template|dist)$/i;
 
 const HIGH_RISK_RULES = [
@@ -236,9 +238,9 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
   const complexity = Math.min(10, fileScore + lineScore + riskScore);
 
   let route = 'dual-axis';
-  if (complexity <= 3 && highRiskHits.length === 0) {
+  if (complexity <= ROUTE_THRESHOLDS.singleAxisMax && highRiskHits.length === 0) {
     route = 'single-axis';
-  } else if (complexity >= 7 || highRiskHits.length > 0) {
+  } else if (complexity >= ROUTE_THRESHOLDS.highRiskMin || highRiskHits.length > 0) {
     route = 'dual-axis-high-risk';
   }
 

@@ -1,4 +1,4 @@
-// Antigravity host adapter: bundle assembly, strict validation install, and local doctor diagnostics.
+// Antigravity host adapter: bundle assembly, strict validation install with rollback, and local doctor diagnostics.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -23,40 +23,89 @@ export function assembleAntigravityBundle(repoRoot, destDir) {
   return destDir;
 }
 
-export function installAntigravityHost(repoRoot, { withDeepModules = false, withFast = false, dryRun = false } = {}) {
-  installUpstreamSkills({ targetAgent: 'antigravity', withDeepModules, dryRun });
-  if (!dryRun) {
-    patchAndVerifySkills(AUTO_INVOKE_SKILLS, getSkillCandidateFiles, { dryRun });
+export function installAntigravityHost(
+  repoRoot,
+  {
+    withDeepModules = false,
+    withFast = false,
+    dryRun = false,
+    env = process.env,
+    spawn = spawnSync,
+    skipUpstream = false,
+  } = {}
+) {
+  if (!skipUpstream) {
+    installUpstreamSkills({ targetAgent: 'antigravity', withDeepModules, dryRun });
+    if (!dryRun) {
+      patchAndVerifySkills(AUTO_INVOKE_SKILLS, (skill) => getSkillCandidateFiles(skill, env), { dryRun });
+    }
   }
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-agy-'));
+  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-agy-bak-'));
   try {
     assembleAntigravityBundle(repoRoot, tmpDir);
     if (dryRun) {
       return { host: 'antigravity', bundleDir: tmpDir, dryRun: true };
     }
 
-    const validate = spawnSync('agy', ['plugin', 'validate', '--strict', tmpDir], {
+    const validate = spawn('agy', ['plugin', 'validate', '--strict', tmpDir], {
       encoding: 'utf8',
+      env,
       shell: process.platform === 'win32',
     });
     if (validate.error || validate.status !== 0) {
       throw new Error(`agy plugin validate --strict failed:\n${validate.stderr || validate.stdout}`);
     }
 
-    spawnSync('agy', ['plugin', 'uninstall', 'sdd-forge'], { stdio: 'ignore', shell: process.platform === 'win32' });
-    const install = spawnSync('agy', ['plugin', 'install', tmpDir], {
+    const existingDir = getPluginCandidates('sdd-forge', env).find((dir) =>
+      fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
+    );
+    let hasBackup = false;
+    if (existingDir) {
+      copyDir(existingDir, backupDir);
+      hasBackup = true;
+    }
+
+    spawn('agy', ['plugin', 'uninstall', 'sdd-forge'], {
+      stdio: 'ignore',
+      env,
+      shell: process.platform === 'win32',
+    });
+    const install = spawn('agy', ['plugin', 'install', tmpDir], {
       stdio: 'inherit',
+      env,
       shell: process.platform === 'win32',
     });
     if (install.error || install.status !== 0) {
+      if (hasBackup) {
+        const restore = spawn('agy', ['plugin', 'install', backupDir], {
+          stdio: 'ignore',
+          env,
+          shell: process.platform === 'win32',
+        });
+        if (!restore.error && restore.status === 0) {
+          spawn('agy', ['plugin', 'enable', 'sdd-forge'], {
+            stdio: 'ignore',
+            env,
+            shell: process.platform === 'win32',
+          });
+          throw new Error('agy plugin install failed (previous sdd-forge installation restored)');
+        }
+        throw new Error('agy plugin install failed and rollback restore also failed');
+      }
       throw new Error('agy plugin install failed');
     }
-    spawnSync('agy', ['plugin', 'enable', 'sdd-forge'], { stdio: 'ignore', shell: process.platform === 'win32' });
+    spawn('agy', ['plugin', 'enable', 'sdd-forge'], {
+      stdio: 'ignore',
+      env,
+      shell: process.platform === 'win32',
+    });
 
     if (withFast) {
-      const fast = spawnSync('npx', ['-y', 'agy-fast', 'install'], {
+      const fast = spawn('npx', ['-y', 'agy-fast', 'install'], {
         stdio: 'inherit',
+        env,
         shell: process.platform === 'win32',
       });
       if (fast.error || fast.status !== 0) {
@@ -67,6 +116,7 @@ export function installAntigravityHost(repoRoot, { withDeepModules = false, with
     return { host: 'antigravity', installed: true };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+    fs.rmSync(backupDir, { recursive: true, force: true });
   }
 }
 

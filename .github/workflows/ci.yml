@@ -35,4 +35,4 @@ jobs:
             });
           '
       - name: Run unit & integration tests
-        run: node --test tests/*.test.mjs
+        run: npm test
