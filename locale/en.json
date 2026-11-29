@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SDD forge",
+    "description": "Deterministic spec-driven development workflow with review-scope tools, agent-turn context injection, and Antigravity/DSH adapters. Requires node >= 20 and git; DSH installs also require dsh and pnpm on PATH."
+  }
+}

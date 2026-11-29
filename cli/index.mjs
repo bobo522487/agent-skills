@@ -39,6 +39,7 @@ function parseCliArgs(argv) {
     init: false,
     dryRun: false,
     cwd: process.cwd(),
+    profile: undefined,
   };
   for (let i = 0; i < rest.length; i += 1) {
     const a = rest[i];
@@ -56,6 +57,10 @@ function parseCliArgs(argv) {
       opts.dryRun = true;
     } else if (a === '--cwd' && rest[i + 1]) {
       opts.cwd = path.resolve(rest[++i]);
+    } else if (a === '--profile' && rest[i + 1]) {
+      opts.profile = rest[++i];
+    } else if (a.startsWith('--profile=')) {
+      opts.profile = a.slice('--profile='.length);
     }
   }
   return { cmd, opts };
@@ -83,7 +88,7 @@ function main() {
 
   if (cmd === 'doctor') {
     const adapters = resolveSelectedHosts(opts.host === 'antigravity' && !process.argv.includes('--host') ? 'all' : opts.host);
-    const hosts = adapters.map((adapter) => adapter.doctor(process.env));
+    const hosts = adapters.map((adapter) => adapter.doctor(process.env, opts));
     process.stdout.write(`${JSON.stringify({ repoRoot: REPO_ROOT, hosts }, null, 2)}\n`);
     return;
   }
@@ -91,8 +96,8 @@ function main() {
   process.stdout.write(
     'Usage:\n' +
       '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
-      '  sdd-forge install --host antigravity|dsh|all [--with-deep-modules] [--with-fast] [--init] [--dry-run]\n' +
-      '  sdd-forge doctor [--host antigravity|dsh|all]\n'
+      '  sdd-forge install --host antigravity|dsh|all [--profile <name>] [--with-deep-modules] [--with-fast] [--init] [--dry-run]\n' +
+      '  sdd-forge doctor [--host antigravity|dsh|all] [--profile <name>]\n'
   );
 }
 

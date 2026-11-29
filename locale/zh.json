@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "SDD forge",
+    "description": "确定性规格驱动开发工作流：提供只读审查范围工具、回合上下文注入，以及 Antigravity / DSH 双宿主适配器。依赖 node >= 20 与 git；DSH 安装还需 PATH 上有 dsh 与 pnpm。"
+  }
+}

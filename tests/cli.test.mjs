@@ -70,19 +70,93 @@ test('assembleAntigravityBundle creates self-contained plugin bundle with valid 
   }
 });
 
-test('installDshHost atomically installs core + adapters/dsh + shared', () => {
+test('installDshHost stages a valid DSH bundle and registers it in the selected profile', () => {
   const dshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-inst-'));
-  const prev = process.env.DSH_PLUGINS_DIR;
-  process.env.DSH_PLUGINS_DIR = dshRoot;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-home-'));
+  const env = { DSH_PLUGINS_DIR: dshRoot, DSH_HOME: home };
+  const calls = [];
+  const spawn = (cmd, args, opts) => {
+    calls.push({ cmd, args, opts });
+    const profileDir = path.join(home, 'profiles', args[2]);
+    fs.mkdirSync(path.join(profileDir, 'node_modules'), { recursive: true });
+    fs.writeFileSync(
+      path.join(profileDir, 'package.json'),
+      JSON.stringify({
+        name: `dsh-profile-${args[2]}`,
+        private: true,
+        dependencies: { 'sdd-forge': args[4] },
+        dsh: { profile: { bundles: ['sdd-forge'] } },
+      }),
+      'utf8'
+    );
+    fs.symlinkSync(args[4], path.join(profileDir, 'node_modules', 'sdd-forge'), 'dir');
+    return { status: 0, stdout: '', stderr: '' };
+  };
   try {
-    const res = installDshHost(REPO_ROOT);
+    const res = installDshHost(REPO_ROOT, { env, profile: 'probe', spawn });
     assert.equal(res.installed, true);
+    assert.equal(res.registered, true);
+    assert.equal(res.profile, 'probe');
+    assert.deepEqual(calls[0].args, ['plugin', '--profile', 'probe', 'add', res.targetDir]);
     assert.equal(fs.existsSync(path.join(res.targetDir, 'adapters', 'dsh', 'index.mjs')), true);
     assert.equal(fs.existsSync(path.join(res.targetDir, 'core', 'review-scope.mjs')), true);
+    assert.equal(fs.existsSync(path.join(res.targetDir, 'cordis.patch.yml')), true);
+    assert.equal(fs.existsSync(path.join(res.targetDir, 'locale', 'en.json')), true);
+    assert.equal(fs.existsSync(path.join(res.targetDir, 'icon.svg')), true);
+    const manifest = JSON.parse(fs.readFileSync(path.join(res.targetDir, 'package.json'), 'utf8'));
+    assert.equal(manifest.exports['.'], './adapters/dsh/index.mjs');
+    assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
   } finally {
-    if (prev === undefined) delete process.env.DSH_PLUGINS_DIR;
-    else process.env.DSH_PLUGINS_DIR = prev;
     fs.rmSync(dshRoot, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('doctorDshHost reports registration only for the selected profile', () => {
+  const dshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-doc-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-home-'));
+  try {
+    fs.mkdirSync(path.join(dshRoot, 'sdd-forge', 'adapters', 'dsh'), { recursive: true });
+    fs.writeFileSync(path.join(dshRoot, 'sdd-forge', 'adapters', 'dsh', 'index.mjs'), '', 'utf8');
+    fs.writeFileSync(path.join(dshRoot, 'sdd-forge', 'cordis.patch.yml'), '', 'utf8');
+    const env = { DSH_PLUGINS_DIR: dshRoot, DSH_HOME: home };
+    const unregistered = dshAdapter.doctor(env, { profile: 'probe' });
+    assert.equal(unregistered.pluginInstalled, true);
+    assert.equal(unregistered.registered, false);
+
+    const profileDir = path.join(home, 'profiles', 'probe');
+    fs.mkdirSync(path.join(profileDir, 'node_modules'), { recursive: true });
+    fs.writeFileSync(
+      path.join(profileDir, 'package.json'),
+      JSON.stringify({
+        dependencies: { 'sdd-forge': path.join(dshRoot, 'sdd-forge') },
+        dsh: { profile: { bundles: ['sdd-forge'] } },
+      }),
+      'utf8'
+    );
+    fs.symlinkSync(path.join(dshRoot, 'sdd-forge'), path.join(profileDir, 'node_modules', 'sdd-forge'), 'dir');
+    const registered = dshAdapter.doctor(env, { profile: 'probe' });
+    assert.equal(registered.registered, true);
+    assert.equal(registered.profile, 'probe');
+  } finally {
+    fs.rmSync(dshRoot, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('cli doctor accepts --profile for DSH host', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-cli-'));
+  try {
+    const r = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'dsh', '--profile', 'alpha'],
+      { encoding: 'utf8', env: { DSH_HOME: home } }
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const parsed = JSON.parse(r.stdout);
+    assert.equal(parsed.hosts[0].profile, 'alpha');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 
@@ -106,7 +180,7 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
     assert.equal(agyDoc.skillIssues[0].skill, 'implement');
     assert.equal(agyDoc.skillIssues[0].status, 'unpatched');
 
-    const dshDoc = dshAdapter.doctor({ DSH_PLUGINS_DIR: gemHome });
+    const dshDoc = dshAdapter.doctor({ DSH_PLUGINS_DIR: gemHome, DSH_HOME: gemHome });
     assert.equal(dshDoc.pluginInstalled, false);
   } finally {
     fs.rmSync(gemHome, { recursive: true, force: true });

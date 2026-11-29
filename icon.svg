@@ -1,0 +1,15 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="sdd-forge-steel" x1="7" y1="8" x2="27" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#69B9FF" />
+      <stop offset="1" stop-color="#324DE2" />
+    </linearGradient>
+    <linearGradient id="sdd-forge-check" x1="21" y1="18" x2="29" y2="27" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#45E7A4" />
+      <stop offset="1" stop-color="#05909D" />
+    </linearGradient>
+  </defs>
+  <path d="M8 10h15.5a2 2 0 0 1 2 2v2H30a1 1 0 0 1 0 2h-4v3h-3v-3h-2v3h-3v-3h-4.5a2 2 0 0 1-2-2v-4Z" fill="url(#sdd-forge-steel)" />
+  <path d="M11 23h14v2H11z" fill="url(#sdd-forge-steel)" />
+  <path d="m21.5 25 2.8 2.8L30 21.5" stroke="url(#sdd-forge-check)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

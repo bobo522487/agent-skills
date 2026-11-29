@@ -4,14 +4,14 @@
 
 ## 30 秒安装 / 升级（纯 Node CLI，零第三方依赖）
 
-前置：`node >= 20`、`git`（安装 Antigravity 时另需 `agy` CLI）。
+前置：`node >= 20`、`git`（安装 Antigravity 时另需 `agy` CLI；安装 DSH 时需 `dsh` 与 `pnpm` CLI）。
 
 ```bash
 # 安装 / 升级 Antigravity 宿主（默认）
 npx github:bobo522487/agent-skills install --host antigravity
 
-# 安装 DeepSeek Harness (DSH) Cordis 插件
-npx github:bobo522487/agent-skills install --host dsh
+# 安装 DSH Cordis 插件并注册进 profile（默认 web，可用 --profile 指定）
+npx github:bobo522487/agent-skills install --host dsh --profile web
 
 # 同时安装双宿主 + 脚手架当前仓库文档
 npx github:bobo522487/agent-skills install --host all --init
@@ -22,6 +22,7 @@ npx github:bobo522487/agent-skills init
 
 - **结构化行为补丁**：安装器使用 `core/lib/frontmatter.mjs` 精确移除 6 个日常 `mattpocock/skills` 技能中的 `disable-model-invocation` 并执行写后断言（失败即中止，绝不静默退化）。
 - **原子组装校验**：安装 Antigravity 时仅把 `core/` + `adapters/antigravity/` + `shared/` 组装到临时目录，通过 `agy plugin validate --strict` 后再替换。
+- **真实 DSH 注册**：DSH 只加载 profile 的 `dsh.profile.bundles`；安装器复制 bundle 后会调用 `dsh plugin --profile <name> add <abs dir>`，随后校验 profile manifest 确已声明该 bundle，否则报错退出。`sdd-forge doctor --host dsh` 同时报告安装与注册状态。
 
 ## 日常界面：只记两类动作
 
@@ -31,7 +32,10 @@ npx github:bobo522487/agent-skills init
 ## 仓库结构
 
 ```text
-package.json                        # sdd-forge CLI 入口与 ESM exports
+cordis.patch.yml                    # DSH bundle 插件行
+locale/{en,zh}.json                 # DSH Plugin Manager 展示元数据
+icon.svg                            # DSH 插件图标
+package.json                        # sdd-forge CLI 入口、ESM exports 与 DSH bundle 声明
 core/                               # 纯确定性内核（零宿主耦合）
   lib/{git-status,frontmatter}.mjs
   {doc-contract,review-scope,stop-gate,update-check}.mjs

@@ -7,14 +7,35 @@
     "sdd-forge": "./cli/index.mjs"
   },
   "exports": {
+    ".": "./adapters/dsh/index.mjs",
     "./core/git-status": "./core/lib/git-status.mjs",
     "./core/frontmatter": "./core/lib/frontmatter.mjs",
     "./core/doc-contract": "./core/doc-contract.mjs",
     "./core/review-scope": "./core/review-scope.mjs",
     "./core/stop-gate": "./core/stop-gate.mjs",
     "./core/update-check": "./core/update-check.mjs",
-    "./adapters/dsh": "./adapters/dsh/index.mjs"
+    "./adapters/dsh": "./adapters/dsh/index.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
   },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "cli",
+    "core",
+    "adapters",
+    "shared",
+    "docs",
+    "README.md",
+    "GLOSSARY.md",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "package.json"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
