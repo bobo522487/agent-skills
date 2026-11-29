@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 // sdd-forge zero-dep ESM CLI: init, install, doctor.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runGit } from '../core/lib/git-status.mjs';
+import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { clearUpdateCache } from '../core/update-check.mjs';
 import { antigravityAdapter } from './hosts/antigravity.mjs';
 import { dshAdapter } from './hosts/dsh.mjs';
@@ -26,30 +25,8 @@ export function resolveSelectedHosts(hostArg) {
   return [adapter];
 }
 
-export function scaffoldWorkspace(cwd = process.cwd(), { dryRun = false } = {}) {
-  const top = runGit(cwd, ['rev-parse', '--show-toplevel']);
-  if (top.error || top.status !== 0 || !top.stdout?.trim()) {
-    throw new Error('init 需要在 Git 仓库内运行');
-  }
-  const repoRoot = top.stdout.trim();
-  const tplDir = path.join(REPO_ROOT, 'shared', 'templates');
-  const targets = ['constitution.md', 'architecture.md', 'coding-standards.md'];
-  const actions = [];
-
-  for (const name of targets) {
-    const src = path.join(tplDir, name);
-    const dest = path.join(repoRoot, 'docs', name);
-    if (fs.existsSync(dest)) {
-      actions.push({ file: dest, status: 'skip' });
-      continue;
-    }
-    if (!dryRun) {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.copyFileSync(src, dest);
-    }
-    actions.push({ file: dest, status: dryRun ? 'would-add' : 'add' });
-  }
-  return { repoRoot, actions };
+export function scaffoldWorkspace(cwd = process.cwd(), opts = {}) {
+  return scaffoldDocs(cwd, path.join(REPO_ROOT, 'shared', 'templates'), opts);
 }
 
 function parseCliArgs(argv) {

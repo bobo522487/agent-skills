@@ -4,7 +4,7 @@
 
 import { computeReviewScope } from '../../core/review-scope.mjs';
 import { createMemoryStateStore, evaluateStopGate } from '../../core/stop-gate.mjs';
-import { inspectWorkspace } from '../../core/workspace-index.mjs';
+import { inspectWorkspace } from '../../core/doc-contract.mjs';
 
 export const name = 'sdd-forge';
 

@@ -34,7 +34,7 @@ npx github:bobo522487/agent-skills init
 package.json                        # sdd-forge CLI 入口与 ESM exports
 core/                               # 纯确定性内核（零宿主耦合）
   lib/{git-status,frontmatter}.mjs
-  {workspace-index,review-scope,stop-gate,update-check}.mjs
+  {doc-contract,review-scope,stop-gate,update-check}.mjs
 adapters/
   antigravity/                      # Antigravity stdio hooks + agy-fast 探测
   dsh/                              # DSH Cordis 插件（进程内直调 core/）

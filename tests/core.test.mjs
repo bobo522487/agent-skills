@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   getFrontmatterField,
   hasFrontmatterKey,
@@ -16,6 +17,7 @@ import {
   readUntrackedFile,
   readWorkingTreeDiff,
 } from '../core/lib/git-status.mjs';
+import { CORE_DOCS, TEMPLATE_DOCS, inspectWorkspace, scaffoldDocs } from '../core/doc-contract.mjs';
 import { computeReviewScope, matchHighRisk } from '../core/review-scope.mjs';
 import { clearUpdateCache, resolveCachePath } from '../core/update-check.mjs';
 import {
@@ -196,5 +198,22 @@ test('readWorkingTreeDiff handles repos with and without HEAD', () => {
   } finally {
     fs.rmSync(noHead, { recursive: true, force: true });
     fs.rmSync(withHead, { recursive: true, force: true });
+  }
+});
+
+test('doc-contract derives CORE_DOCS from TEMPLATE_DOCS and scaffolds idempotently', () => {
+  assert.deepEqual(CORE_DOCS, [
+    ...TEMPLATE_DOCS.map((name) => `docs/${name}`),
+    'GLOSSARY.md',
+  ]);
+  const dir = makeTempGitRepo({ withCommit: false });
+  const tplDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'shared', 'templates');
+  try {
+    const r1 = scaffoldDocs(dir, tplDir);
+    assert.equal(r1.actions.filter((a) => a.status === 'add').length, TEMPLATE_DOCS.length);
+    const idx = inspectWorkspace(dir);
+    assert.equal(idx.docs.length, TEMPLATE_DOCS.length);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

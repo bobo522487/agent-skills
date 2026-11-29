@@ -1,13 +1,18 @@
-// Host-agnostic workspace asset scanner.
-// Discovers static engineering docs and ephemeral .scratch/ specs & tickets.
+// Single source of truth for the Static Engineering Doc Contract:
+// owns template names, workspace inspection, and idempotent scaffolding.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { runGit } from './lib/git-status.mjs';
+
+export const TEMPLATE_DOCS = [
+  'constitution.md',
+  'architecture.md',
+  'coding-standards.md',
+];
 
 export const CORE_DOCS = [
-  'docs/constitution.md',
-  'docs/architecture.md',
-  'docs/coding-standards.md',
+  ...TEMPLATE_DOCS.map((name) => `docs/${name}`),
   'GLOSSARY.md',
 ];
 
@@ -80,4 +85,28 @@ export function inspectWorkspace(ws) {
     scratchTickets: tickets,
     summaryItems,
   };
+}
+
+export function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
+  const top = runGit(cwd, ['rev-parse', '--show-toplevel']);
+  if (top.error || top.status !== 0 || !top.stdout?.trim()) {
+    throw new Error('init 需要在 Git 仓库内运行');
+  }
+  const repoRoot = top.stdout.trim();
+  const actions = [];
+
+  for (const name of TEMPLATE_DOCS) {
+    const src = path.join(templatesDir, name);
+    const dest = path.join(repoRoot, 'docs', name);
+    if (fs.existsSync(dest)) {
+      actions.push({ file: dest, status: 'skip' });
+      continue;
+    }
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(src, dest);
+    }
+    actions.push({ file: dest, status: dryRun ? 'would-add' : 'add' });
+  }
+  return { repoRoot, actions };
 }

@@ -12,7 +12,7 @@ import {
   refreshUpdateCache,
   resolveCachePath,
 } from '../../../core/update-check.mjs';
-import { inspectWorkspace } from '../../../core/workspace-index.mjs';
+import { inspectWorkspace } from '../../../core/doc-contract.mjs';
 import { readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
