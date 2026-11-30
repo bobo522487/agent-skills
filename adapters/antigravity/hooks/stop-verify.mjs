@@ -21,14 +21,14 @@ function getStateFile(payload) {
   return '';
 }
 
-function main() {
+async function main() {
   const payload = readHookPayload();
   const ws = resolveWorkspace(payload);
   if (!ws) return ALLOW;
 
   const bypassReason = hasAgyFast(ws) ? 'agy-fast' : '';
   const stateStore = createFileStateStore(getStateFile(payload));
-  const res = evaluateStopGate({
+  const res = await evaluateStopGate({
     cwd: ws,
     stateStore,
     isFreshTurn: payload?.stop_hook_active === false,
@@ -47,7 +47,7 @@ function main() {
 
 let output = ALLOW;
 try {
-  output = main();
+  output = await main();
 } catch {
   output = ALLOW;
 }

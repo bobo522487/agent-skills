@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { realpathSafe } from '../../core/lib/entrypoint.mjs';
 import { atomicInstallDir, copyDir } from '../lib/staging.mjs';
 
 const BUNDLE_NAME = 'sdd-forge';
@@ -47,7 +48,10 @@ export function readDshRegistration(profileDir, pluginDir) {
   } catch {
     // Not installed into this profile.
   }
-  const registered = bundles.includes(BUNDLE_NAME) && Boolean(dependency) && resolvedBundleDir === path.resolve(pluginDir);
+  const registered =
+    bundles.includes(BUNDLE_NAME) &&
+    Boolean(dependency) &&
+    resolvedBundleDir === realpathSafe(pluginDir);
   return { registered, bundles, dependency, installedLink, resolvedBundleDir };
 }
 
@@ -74,6 +78,7 @@ export function installDshHost(repoRoot, { dryRun = false, env = process.env, pr
   const r = spawn(dshBin, ['plugin', '--profile', resolved.profile, 'add', targetDir], {
     env,
     encoding: 'utf8',
+    shell: process.platform === 'win32',
   });
   if (r.error) {
     throw new Error(`dsh CLI 无法执行：${r.error.message}；请确认 dsh 与 pnpm 在 PATH 上。`);

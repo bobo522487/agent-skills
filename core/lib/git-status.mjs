@@ -1,8 +1,8 @@
-// Shared Git status, working-tree diff reader (sync & async), untracked file guard, and effective-change filters.
-// Single source of truth for both stop-gate and review-scope.
+// Shared async Git status, working-tree diff reader, untracked file guard, and file classifier.
+// Single source of truth for both stop-gate and review-scope (no sync/async logic duplication).
 
 import { execFile, spawnSync } from 'node:child_process';
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 
 export const MAX_UNTRACKED_FILE_BYTES = 512 * 1024;
@@ -12,7 +12,7 @@ const IGNORED_FILE_PATTERNS = [
   /\.min\.(js|css)$/i,
 ];
 
-export function runGit(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
+export function runGitSync(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
   return spawnSync('git', ['-c', 'core.quotepath=false', ...args], {
     cwd: ws,
     encoding: 'utf8',
@@ -22,7 +22,7 @@ export function runGit(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 
   });
 }
 
-export function runGitAsync(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
+export function runGit(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
   return new Promise((resolve) => {
     execFile(
       'git',
@@ -41,13 +41,8 @@ export function runGitAsync(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 
   });
 }
 
-export function hasHeadCommit(ws) {
-  const res = runGit(ws, ['rev-parse', '--verify', 'HEAD']);
-  return !res.error && res.status === 0;
-}
-
-export async function hasHeadCommitAsync(ws) {
-  const res = await runGitAsync(ws, ['rev-parse', '--verify', 'HEAD']);
+export async function hasHeadCommit(ws) {
+  const res = await runGit(ws, ['rev-parse', '--verify', 'HEAD']);
   return !res.error && res.status === 0;
 }
 
@@ -71,19 +66,21 @@ export function parsePorcelainZ(raw) {
   return entries;
 }
 
-export function isIgnoredFile(file) {
-  if (!file) return false;
+export function classifyFile(file) {
+  if (!file) return 'ignored';
   const normalized = file.replace(/\\/g, '/');
-  return IGNORED_FILE_PATTERNS.some((p) => p.test(normalized));
+  if (IGNORED_FILE_PATTERNS.some((p) => p.test(normalized))) return 'ignored';
+  if (normalized.startsWith('.scratch/') || normalized.startsWith('docs/')) return 'doc';
+  if (/\.(md|txt)$/i.test(normalized)) return 'doc';
+  return 'code';
+}
+
+export function isIgnoredFile(file) {
+  return Boolean(file) && classifyFile(file) === 'ignored';
 }
 
 export function isEffectiveCodeChange(file) {
-  if (!file) return false;
-  const normalized = file.replace(/\\/g, '/');
-  if (isIgnoredFile(normalized)) return false;
-  if (normalized.startsWith('.scratch/') || normalized.startsWith('docs/')) return false;
-  if (/\.(md|txt)$/i.test(normalized)) return false;
-  return true;
+  return Boolean(file) && classifyFile(file) === 'code';
 }
 
 function detectUtf16Encoding(buffer) {
@@ -111,15 +108,15 @@ export function decodeUntrackedText(fileRes) {
   return fileRes.buffer.toString('utf8');
 }
 
-export function readUntrackedFile(ws, relPath, maxBytes = MAX_UNTRACKED_FILE_BYTES) {
+export async function readUntrackedFile(ws, relPath, maxBytes = MAX_UNTRACKED_FILE_BYTES) {
   try {
     const abs = path.join(ws, relPath);
-    const stat = fs.statSync(abs);
+    const stat = await fs.stat(abs);
     if (!stat.isFile()) return { kind: 'missing', size: 0, mtimeMs: 0 };
     if (stat.size > maxBytes) {
       return { kind: 'oversized', size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
     }
-    const buffer = fs.readFileSync(abs);
+    const buffer = await fs.readFile(abs);
     const utf16 = detectUtf16Encoding(buffer);
     if (utf16) {
       return { kind: 'text', encoding: utf16, buffer, size: stat.size, mtimeMs: Math.trunc(stat.mtimeMs) };
@@ -133,54 +130,33 @@ export function readUntrackedFile(ws, relPath, maxBytes = MAX_UNTRACKED_FILE_BYT
   }
 }
 
-export function readWorkingTreeDiff(ws, { withNumstat = false, withDiff = true, timeout = 5000 } = {}) {
-  const headExists = hasHeadCommit(ws);
-  const numstatOutputs = [];
-  const diffOutputs = [];
+export async function readWorkingTreeDiff(ws, { withNumstat = false, withDiff = true, timeout = 5000 } = {}) {
+  const headExists = await hasHeadCommit(ws);
+  const numstatCommands = [];
+  const diffCommands = [];
 
   if (headExists) {
-    if (withNumstat) {
-      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '-z', 'HEAD'], { timeout }).stdout || '');
-    }
-    if (withDiff) {
-      diffOutputs.push(runGit(ws, ['diff', 'HEAD'], { timeout }).stdout || '');
-    }
+    if (withNumstat) numstatCommands.push(['diff', '--numstat', '-z', 'HEAD']);
+    if (withDiff) diffCommands.push(['diff', 'HEAD']);
   } else {
     if (withNumstat) {
-      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '-z', '--cached'], { timeout }).stdout || '');
-      numstatOutputs.push(runGit(ws, ['diff', '--numstat', '-z'], { timeout }).stdout || '');
+      numstatCommands.push(['diff', '--numstat', '-z', '--cached']);
+      numstatCommands.push(['diff', '--numstat', '-z']);
     }
     if (withDiff) {
-      diffOutputs.push(runGit(ws, ['diff', '--cached'], { timeout }).stdout || '');
-      diffOutputs.push(runGit(ws, ['diff'], { timeout }).stdout || '');
+      diffCommands.push(['diff', '--cached']);
+      diffCommands.push(['diff']);
     }
   }
 
-  return { headExists, numstatOutputs, diffOutputs };
-}
+  const [numstatResults, diffResults] = await Promise.all([
+    Promise.all(numstatCommands.map((args) => runGit(ws, args, { timeout }))),
+    Promise.all(diffCommands.map((args) => runGit(ws, args, { timeout }))),
+  ]);
 
-export async function readWorkingTreeDiffAsync(ws, { withNumstat = false, withDiff = true, timeout = 5000 } = {}) {
-  const headExists = await hasHeadCommitAsync(ws);
-  const numstatOutputs = [];
-  const diffOutputs = [];
-
-  if (headExists) {
-    if (withNumstat) {
-      numstatOutputs.push((await runGitAsync(ws, ['diff', '--numstat', '-z', 'HEAD'], { timeout })).stdout || '');
-    }
-    if (withDiff) {
-      diffOutputs.push((await runGitAsync(ws, ['diff', 'HEAD'], { timeout })).stdout || '');
-    }
-  } else {
-    if (withNumstat) {
-      numstatOutputs.push((await runGitAsync(ws, ['diff', '--numstat', '-z', '--cached'], { timeout })).stdout || '');
-      numstatOutputs.push((await runGitAsync(ws, ['diff', '--numstat', '-z'], { timeout })).stdout || '');
-    }
-    if (withDiff) {
-      diffOutputs.push((await runGitAsync(ws, ['diff', '--cached'], { timeout })).stdout || '');
-      diffOutputs.push((await runGitAsync(ws, ['diff'], { timeout })).stdout || '');
-    }
-  }
-
-  return { headExists, numstatOutputs, diffOutputs };
+  return {
+    headExists,
+    numstatOutputs: numstatResults.map((r) => r.stdout || ''),
+    diffOutputs: diffResults.map((r) => r.stdout || ''),
+  };
 }

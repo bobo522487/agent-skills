@@ -1,9 +1,11 @@
-// Deterministic review scope & complexity calculator (host-agnostic core).
+// Deterministic async review scope & complexity calculator (host-agnostic core).
 // Usage (CLI): node core/review-scope.mjs [--cwd <dir>] [--with-diff] [--max-diff-lines <N>]
 
 import path from 'node:path';
+import { parseArgs as nodeParseArgs } from 'node:util';
 import { isMainModule } from './lib/entrypoint.mjs';
 import {
+  classifyFile,
   decodeUntrackedText,
   isIgnoredFile,
   MAX_UNTRACKED_FILE_BYTES,
@@ -114,14 +116,12 @@ export function parseNumstatZ(stdout, ignoredSet = new Set()) {
   return { added, deleted };
 }
 
-function countUntrackedLines(ws, relPath) {
-  const res = readUntrackedFile(ws, relPath);
+function countUntrackedLinesFromRes(res) {
   if (res.kind !== 'text') return 0;
   return splitLinesTrimTrailing(decodeUntrackedText(res)).length;
 }
 
-function formatUntrackedDiff(ws, relPath) {
-  const res = readUntrackedFile(ws, relPath);
+function formatUntrackedDiffFromRes(relPath, res) {
   if (res.kind === 'missing') return '';
   if (res.kind === 'oversized') {
     return `diff --git a/${relPath} b/${relPath}\nnew file (skipped: >${MAX_UNTRACKED_FILE_BYTES} bytes)\n`;
@@ -134,16 +134,38 @@ function formatUntrackedDiff(ws, relPath) {
   return `diff --git a/${relPath} b/${relPath}\nnew file\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`;
 }
 
-function splitGitDiffByFile(rawDiff) {
+function unquoteDiffPath(raw) {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function extractDiffFilePath(section) {
+  // Prefer unambiguous unified diff headers over the `diff --git a/... b/...` line
+  // (which breaks when filenames contain ` b/`).
+  const plusMatch = section.match(/^\+\+\+ (?!\/dev\/null$)(?:"?b\/(.+?)"?)$/m);
+  if (plusMatch) return unquoteDiffPath(plusMatch[1]).replace(/\\/g, '/');
+
+  const renameToMatch = section.match(/^rename to (.+)$/m);
+  if (renameToMatch) return unquoteDiffPath(renameToMatch[1]).replace(/\\/g, '/');
+
+  const minusMatch = section.match(/^--- (?!\/dev\/null$)(?:"?a\/(.+?)"?)$/m);
+  if (minusMatch) return unquoteDiffPath(minusMatch[1]).replace(/\\/g, '/');
+
+  const headerMatch = section.match(/^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/m);
+  return headerMatch ? unquoteDiffPath(headerMatch[2]).replace(/\\/g, '/') : '';
+}
+
+export function splitGitDiffByFile(rawDiff) {
   const sections = [];
   if (!rawDiff || !rawDiff.trim()) return sections;
   const parts = rawDiff.split(/(?=^diff --git )/m);
   for (const part of parts) {
     const trimmed = part.trimEnd();
     if (!trimmed) continue;
-    const headerMatch = trimmed.match(/^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/m);
-    const file = headerMatch ? headerMatch[2].replace(/\\/g, '/') : '';
-    sections.push({ file, text: trimmed });
+    sections.push({ file: extractDiffFilePath(trimmed), text: trimmed });
   }
   return sections;
 }
@@ -151,8 +173,7 @@ function splitGitDiffByFile(rawDiff) {
 function allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines) {
   const priorityRank = (file) => {
     if (highRiskFileSet.has(file)) return 0;
-    if (!file.startsWith('docs/') && !/\.(md|txt)$/i.test(file)) return 1;
-    return 2;
+    return classifyFile(file) === 'code' ? 1 : 2;
   };
 
   const ordered = [...fileDiffs].sort((a, b) => {
@@ -214,6 +235,7 @@ function allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines) {
   };
 }
 
+// Report ALL matching high-risk categories per file (no early break that hides secondary risks).
 export function matchHighRisk(files) {
   const hits = [];
   const seen = new Set();
@@ -227,15 +249,14 @@ export function matchHighRisk(files) {
           seen.add(key);
           hits.push({ category: rule.category, file: normalized });
         }
-        break;
       }
     }
   }
   return hits;
 }
 
-export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } = {}) {
-  const statusRes = runGit(ws, ['status', '--porcelain=v1', '-z', '-uall']);
+export async function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } = {}) {
+  const statusRes = await runGit(ws, ['status', '--porcelain=v1', '-z', '-uall']);
   if (statusRes.error || statusRes.status !== 0) {
     return { error: 'Not a git repository or git unavailable' };
   }
@@ -262,7 +283,10 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
 
   const changedFiles = Array.from(changedFilesSet).sort();
   const ignoredFiles = Array.from(ignoredSet).sort();
-  const tree = readWorkingTreeDiff(ws, { withNumstat: true, withDiff });
+  const [tree, untrackedResults] = await Promise.all([
+    readWorkingTreeDiff(ws, { withNumstat: true, withDiff }),
+    Promise.all(untrackedFiles.map((uf) => readUntrackedFile(ws, uf))),
+  ]);
 
   let added = 0;
   let deleted = 0;
@@ -272,16 +296,18 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
     deleted += stat.deleted;
   }
 
-  for (const uf of untrackedFiles) {
-    added += countUntrackedLines(ws, uf);
+  for (const res of untrackedResults) {
+    added += countUntrackedLinesFromRes(res);
   }
 
   const totalChangedLines = added + deleted;
   const highRiskHits = matchHighRisk(Array.from(riskCheckSet).sort());
+  const highRiskFileSet = new Set(highRiskHits.map((h) => h.file));
 
   const fileScore = Math.max(0, changedFiles.length - 1);
   const lineScore = totalChangedLines > 0 ? Math.ceil(totalChangedLines / 100) : 0;
-  const riskScore = highRiskHits.length * 3;
+  // Score by unique high-risk files while preserving all risk categories in highRiskHits.
+  const riskScore = highRiskFileSet.size * 3;
   const complexity = Math.min(10, fileScore + lineScore + riskScore);
 
   let route = 'dual-axis';
@@ -323,8 +349,9 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
       }
     }
   }
-  for (const uf of untrackedFiles) {
-    const ud = formatUntrackedDiff(ws, uf);
+  for (let i = 0; i < untrackedFiles.length; i += 1) {
+    const uf = untrackedFiles[i];
+    const ud = formatUntrackedDiffFromRes(uf, untrackedResults[i]);
     if (ud && !diffsByFile.has(uf)) diffsByFile.set(uf, ud.trimEnd());
   }
 
@@ -333,7 +360,6 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
     ...anonymousDiffs,
   ];
 
-  const highRiskFileSet = new Set(highRiskHits.map((h) => h.file));
   const budgeted = allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines);
   summary.diffTruncated = budgeted.diffTruncated;
   summary.diffTotalLines = budgeted.diffTotalLines;
@@ -342,28 +368,32 @@ export function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } 
   return summary;
 }
 
-function parseArgs(argv) {
-  let cwd = process.cwd();
-  let withDiff = false;
-  let maxDiffLines = 600;
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === '--with-diff') {
-      withDiff = true;
-    } else if (arg === '--cwd' && argv[i + 1]) {
-      cwd = path.resolve(argv[i + 1]);
-      i += 1;
-    } else if (arg === '--max-diff-lines' && argv[i + 1]) {
-      maxDiffLines = Math.max(50, Number.parseInt(argv[i + 1], 10) || 600);
-      i += 1;
-    }
-  }
-  return { cwd, withDiff, maxDiffLines };
+export function parseScopeArgs(argv) {
+  const { values } = nodeParseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      cwd: { type: 'string' },
+      'with-diff': { type: 'boolean', default: false },
+      'max-diff-lines': { type: 'string' },
+    },
+  });
+  const cwd = values.cwd ? path.resolve(values.cwd) : process.cwd();
+  const maxDiffLines = values['max-diff-lines']
+    ? Math.max(50, Number.parseInt(values['max-diff-lines'], 10) || 600)
+    : 600;
+  return { cwd, withDiff: Boolean(values['with-diff']), maxDiffLines };
 }
 
 if (isMainModule(import.meta.url)) {
-  const opts = parseArgs(process.argv.slice(2));
-  const result = computeReviewScope(opts.cwd, opts);
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  if (result.error) process.exit(1);
+  try {
+    const opts = parseScopeArgs(process.argv.slice(2));
+    const result = await computeReviewScope(opts.cwd, opts);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    if (result.error) process.exit(1);
+  } catch (err) {
+    process.stderr.write(`✗ ${err.message}\n`);
+    process.exit(2);
+  }
 }

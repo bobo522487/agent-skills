@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { runGit } from './lib/git-status.mjs';
+import { runGitSync } from './lib/git-status.mjs';
 
 export const TEMPLATE_DOCS = [
   'constitution.md',
@@ -98,7 +98,7 @@ export function formatWorkspaceNotice(index, { reviewScopeScript = '' } = {}) {
 }
 
 export function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
-  const top = runGit(cwd, ['rev-parse', '--show-toplevel']);
+  const top = runGitSync(cwd, ['rev-parse', '--show-toplevel']);
   if (top.error || top.status !== 0 || !top.stdout?.trim()) {
     throw new Error('init 需要在 Git 仓库内运行');
   }

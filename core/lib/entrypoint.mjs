@@ -1,4 +1,4 @@
-// Single source of truth for "is this module the process entry point?".
+// Single source of truth for canonical path resolution & "is this module the process entry point?".
 // npm/pnpm/yarn install `bin` entries as symlinks (node_modules/.bin/<name>), so
 // process.argv[1] is the link path while import.meta.url is the real file path.
 // Comparing them requires resolving both sides; a plain path.resolve() silently
@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-function realpathSafe(p) {
+export function realpathSafe(p) {
   try {
     return fs.realpathSync(p);
   } catch {

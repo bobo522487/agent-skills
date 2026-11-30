@@ -1,11 +1,11 @@
 // DeepSeek Harness (DSH) Cordis plugin adapter.
-// Calls core/ ESM functions in-process (non-blocking async stop-gate),
+// Calls core/ ESM functions in-process (non-blocking async stop-gate & review-scope),
 // respects Cordis's inject/get service access guard, and enforces explicit
 // read-only degradation notice when host subagents are absent.
 
 import { formatWorkspaceNotice, inspectWorkspace } from '../../core/doc-contract.mjs';
 import { computeReviewScope } from '../../core/review-scope.mjs';
-import { createMemoryStateStore, evaluateStopGateAsync } from '../../core/stop-gate.mjs';
+import { createMemoryStateStore, evaluateStopGate } from '../../core/stop-gate.mjs';
 
 export const name = 'sdd-forge';
 export const MAX_SESSION_STORES = 64;
@@ -35,8 +35,11 @@ export function formatWorkspaceInjection(cwd) {
   return formatWorkspaceNotice(inspectWorkspace(cwd));
 }
 
-export function buildReviewPlan(cwd, { hasReadOnlySubagents = false, withDiff = true, maxDiffLines = 600 } = {}) {
-  const scope = computeReviewScope(cwd, { withDiff, maxDiffLines });
+export async function buildReviewPlan(
+  cwd,
+  { hasReadOnlySubagents = false, withDiff = true, maxDiffLines = 600 } = {}
+) {
+  const scope = await computeReviewScope(cwd, { withDiff, maxDiffLines });
   if (scope.error) return scope;
 
   const isolationHeader = hasReadOnlySubagents
@@ -88,10 +91,11 @@ export function apply(ctx, config = {}) {
     ctx.on('agent/turn-stopping', async (event = {}) => {
       const cwd = event.cwd || config.cwd || getService(ctx, 'cwd') || '';
       const sessionId = event.sessionId || 'default';
-      return evaluateStopGateAsync({
+      return evaluateStopGate({
         cwd,
         stateStore: sessionStores.get(sessionId),
-        isFreshTurn: event.isFreshTurn !== false,
+        // Fail-safe: only reset circuit breaker when host explicitly marks a new user turn.
+        isFreshTurn: event.isFreshTurn === true,
         bypassReason: config.bypassGateReason || '',
       });
     });

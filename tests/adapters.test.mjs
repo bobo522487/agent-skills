@@ -93,22 +93,33 @@ test('DSH Cordis adapter injects workspace, runs in-process async turn-stopping,
     assert.equal(injected.length, 1);
     assert.match(injected[0], /docs\/architecture\.md/);
 
-    const stop1 = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    // Regression: omitted isFreshTurn (undefined) must NOT reset the 2-round circuit breaker
+    // even when code edits change contentHash between retries.
+    const stop1 = await handlers['agent/turn-stopping']({ sessionId: 's1' });
     assert.equal(stop1.decision, 'continue');
     assert.equal(stop1.count, 1);
 
-    const stop2 = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 2;\n', 'utf8');
+    const stop2 = await handlers['agent/turn-stopping']({ sessionId: 's1' });
     assert.equal(stop2.decision, 'continue');
     assert.equal(stop2.count, 2);
 
-    const stop3 = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: false });
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 3;\n', 'utf8');
+    const stop3 = await handlers['agent/turn-stopping']({ sessionId: 's1' });
     assert.equal(stop3.decision, 'allow');
+    assert.equal(stop3.reason, 'max-continues-reached');
+
+    // Explicit isFreshTurn: true with new edits resets the circuit breaker for a new user turn.
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 4;\n', 'utf8');
+    const stopFresh = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: true });
+    assert.equal(stopFresh.decision, 'continue');
+    assert.equal(stopFresh.count, 1);
 
     const degraded = await tools.sdd_review_scope.execute({ cwd: ws });
     assert.equal(degraded.readOnlyMode, 'single-session-degraded');
     assert.match(degraded.isolationHeader, /未启用（宿主不支持/);
 
-    const isolated = buildReviewPlan(ws, { hasReadOnlySubagents: true });
+    const isolated = await buildReviewPlan(ws, { hasReadOnlySubagents: true });
     assert.equal(isolated.readOnlyMode, 'subagent-isolated');
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });

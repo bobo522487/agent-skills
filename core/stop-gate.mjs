@@ -1,18 +1,17 @@
-// Host-agnostic stop boundary gate (sync for CLI hooks, async for long-lived hosts like DSH).
+// Host-agnostic async stop boundary gate (single track for both CLI hooks and long-lived hosts like DSH).
 // Zero host-specific path probing; accepts injected stateStore & bypassReason.
 
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
   isEffectiveCodeChange,
   parsePorcelainZ,
   readUntrackedFile,
   readWorkingTreeDiff,
-  readWorkingTreeDiffAsync,
   runGit,
-  runGitAsync,
 } from './lib/git-status.mjs';
 
 const DEFAULT_MAX_CONTINUES = 2;
@@ -67,7 +66,7 @@ export function createMemoryStateStore() {
   };
 }
 
-function hashWorkspacePayload(ws, rawStatus, entries, diffOutputs) {
+async function hashWorkspacePayload(ws, rawStatus, entries, diffOutputs) {
   const hash = crypto.createHash('sha256');
   hash.update(rawStatus);
   hash.update('\0');
@@ -82,11 +81,13 @@ function hashWorkspacePayload(ws, rawStatus, entries, diffOutputs) {
     .map((e) => e.file)
     .sort();
 
-  for (const rel of untrackedCode) {
+  const fileResults = await Promise.all(untrackedCode.map((rel) => readUntrackedFile(ws, rel)));
+  for (let i = 0; i < untrackedCode.length; i += 1) {
+    const rel = untrackedCode[i];
+    const fileRes = fileResults[i];
     hash.update('\0');
     hash.update(rel);
     hash.update('\0');
-    const fileRes = readUntrackedFile(ws, rel);
     if (fileRes.kind === 'text' || fileRes.kind === 'binary') {
       hash.update(fileRes.buffer);
     } else if (fileRes.kind === 'oversized') {
@@ -99,8 +100,8 @@ function hashWorkspacePayload(ws, rawStatus, entries, diffOutputs) {
   return hash.digest('hex').slice(0, 16);
 }
 
-export function inspectWorkspaceChanges(ws) {
-  const statusRes = runGit(ws, ['status', '--porcelain=v1', '-z', '-uall'], { timeout: 3000 });
+export async function inspectWorkspaceChanges(ws) {
+  const statusRes = await runGit(ws, ['status', '--porcelain=v1', '-z', '-uall'], { timeout: 3000 });
   if (statusRes.error || statusRes.status !== 0) {
     return { hasCodeChanges: true, contentHash: '' };
   }
@@ -118,36 +119,10 @@ export function inspectWorkspaceChanges(ws) {
     return { hasCodeChanges: false, contentHash: '' };
   }
 
-  const tree = readWorkingTreeDiff(ws, { withNumstat: false, withDiff: true, timeout: 3000 });
+  const tree = await readWorkingTreeDiff(ws, { withNumstat: false, withDiff: true, timeout: 3000 });
   return {
     hasCodeChanges: true,
-    contentHash: hashWorkspacePayload(ws, rawStatus, entries, tree.diffOutputs),
-  };
-}
-
-export async function inspectWorkspaceChangesAsync(ws) {
-  const statusRes = await runGitAsync(ws, ['status', '--porcelain=v1', '-z', '-uall'], { timeout: 3000 });
-  if (statusRes.error || statusRes.status !== 0) {
-    return { hasCodeChanges: true, contentHash: '' };
-  }
-
-  const rawStatus = statusRes.stdout || '';
-  const entries = parsePorcelainZ(rawStatus);
-  if (entries.length === 0) {
-    return { hasCodeChanges: false, contentHash: '' };
-  }
-
-  const hasCodeChanges = entries.some(
-    (e) => isEffectiveCodeChange(e.file) || isEffectiveCodeChange(e.origFile)
-  );
-  if (!hasCodeChanges) {
-    return { hasCodeChanges: false, contentHash: '' };
-  }
-
-  const tree = await readWorkingTreeDiffAsync(ws, { withNumstat: false, withDiff: true, timeout: 3000 });
-  return {
-    hasCodeChanges: true,
-    contentHash: hashWorkspacePayload(ws, rawStatus, entries, tree.diffOutputs),
+    contentHash: await hashWorkspacePayload(ws, rawStatus, entries, tree.diffOutputs),
   };
 }
 
@@ -185,11 +160,11 @@ export function detectRunner(ws, pkg) {
   }
 }
 
-function readBoundaryPackage(cwd) {
+async function readBoundaryPackage(cwd) {
   const pkgPath = path.join(cwd, 'package.json');
   let pkg;
   try {
-    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    pkg = JSON.parse(await fsp.readFile(pkgPath, 'utf8'));
   } catch {
     return { ok: false, reason: 'no-package-json' };
   }
@@ -261,7 +236,7 @@ function finalizeRunnerResult({ res, bin, stateStore, isHookRetry, effectiveCoun
   };
 }
 
-function runCommandAsync(execBin, args, cwd) {
+function runCommand(execBin, args, cwd) {
   return new Promise((resolve) => {
     execFile(
       execBin,
@@ -280,7 +255,7 @@ function runCommandAsync(execBin, args, cwd) {
   });
 }
 
-export function evaluateStopGate({
+export async function evaluateStopGate({
   cwd,
   stateStore = createMemoryStateStore(),
   isFreshTurn = false,
@@ -294,59 +269,17 @@ export function evaluateStopGate({
   }
 
   // O(1) short-circuit before scanning git status / diff / SHA-256.
-  const pkgCheck = readBoundaryPackage(cwd);
+  const pkgCheck = await readBoundaryPackage(cwd);
   if (!pkgCheck.ok) {
     return { decision: 'allow', reason: pkgCheck.reason };
   }
 
-  const { hasCodeChanges, contentHash } = inspectWorkspaceChanges(cwd);
+  const { hasCodeChanges, contentHash } = await inspectWorkspaceChanges(cwd);
   const gate = evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, isFreshTurn, maxContinues });
   if (gate.done) return gate.result;
 
   const { bin, args } = detectRunner(cwd, pkgCheck.pkg);
-  const res = spawnSync(resolveExecBin(bin), args, {
-    cwd,
-    encoding: 'utf8',
-    timeout: 15000,
-    windowsHide: true,
-    shell: process.platform === 'win32',
-  });
-
-  return finalizeRunnerResult({
-    res,
-    bin,
-    stateStore,
-    isHookRetry,
-    effectiveCount: gate.effectiveCount,
-    maxContinues,
-    contentHash: gate.contentHash,
-  });
-}
-
-export async function evaluateStopGateAsync({
-  cwd,
-  stateStore = createMemoryStateStore(),
-  isFreshTurn = false,
-  isHookRetry = false,
-  bypassReason = '',
-  maxContinues = DEFAULT_MAX_CONTINUES,
-} = {}) {
-  if (!cwd) return { decision: 'allow', reason: 'no-workspace' };
-  if (bypassReason) {
-    return { decision: 'allow', bypassed: true, bypassReason };
-  }
-
-  const pkgCheck = readBoundaryPackage(cwd);
-  if (!pkgCheck.ok) {
-    return { decision: 'allow', reason: pkgCheck.reason };
-  }
-
-  const { hasCodeChanges, contentHash } = await inspectWorkspaceChangesAsync(cwd);
-  const gate = evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, isFreshTurn, maxContinues });
-  if (gate.done) return gate.result;
-
-  const { bin, args } = detectRunner(cwd, pkgCheck.pkg);
-  const res = await runCommandAsync(resolveExecBin(bin), args, cwd);
+  const res = await runCommand(resolveExecBin(bin), args, cwd);
 
   return finalizeRunnerResult({
     res,

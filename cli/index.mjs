@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs as nodeParseArgs } from 'node:util';
 import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { isMainModule } from '../core/lib/entrypoint.mjs';
 import { clearUpdateCache } from '../core/update-check.mjs';
@@ -18,6 +19,18 @@ const USAGE =
   '  sdd-forge install [--host antigravity|dsh|all] [--profile <name>] [--with-deep-modules] [--with-fast] [--init] [--dry-run]\n' +
   '  sdd-forge doctor [--host antigravity|dsh|all] [--profile <name>]\n' +
   '  sdd-forge --version | --help\n';
+
+const CLI_OPTIONS = {
+  help: { type: 'boolean', short: 'h', default: false },
+  version: { type: 'boolean', short: 'v', default: false },
+  host: { type: 'string' },
+  profile: { type: 'string' },
+  cwd: { type: 'string' },
+  'with-deep-modules': { type: 'boolean', default: false },
+  'with-fast': { type: 'boolean', default: false },
+  init: { type: 'boolean', default: false },
+  'dry-run': { type: 'boolean', default: false },
+};
 
 export class CliUsageError extends Error {
   constructor(message) {
@@ -55,12 +68,12 @@ function readPackageVersion() {
   }
 }
 
-function readFlagValue(rest, i, flagName) {
-  const next = rest[i + 1];
-  if (!next || next.startsWith('-')) {
-    throw new CliUsageError(`Missing value for ${flagName}`);
+function requireNonEmptyFlag(values, key) {
+  if (values[key] === undefined) return undefined;
+  if (!values[key] || values[key].startsWith('-')) {
+    throw new CliUsageError(`Missing value for --${key}`);
   }
-  return next;
+  return values[key];
 }
 
 export function parseCliArgs(argv) {
@@ -75,57 +88,40 @@ export function parseCliArgs(argv) {
     throw new CliUsageError(`Unknown command "${rawCmd}"`);
   }
 
-  const opts = {
-    host: undefined,
-    withDeepModules: false,
-    withFast: false,
-    init: false,
-    dryRun: false,
-    cwd: process.cwd(),
-    profile: undefined,
-    help: false,
-    version: false,
-  };
-
-  for (let i = 0; i < rest.length; i += 1) {
-    const a = rest[i];
-    if (a === '--help' || a === '-h') {
-      opts.help = true;
-    } else if (a === '--version' || a === '-v') {
-      opts.version = true;
-    } else if (a === '--host') {
-      opts.host = readFlagValue(rest, i, '--host');
-      i += 1;
-    } else if (a.startsWith('--host=')) {
-      opts.host = a.slice('--host='.length);
-      if (!opts.host) throw new CliUsageError('Missing value for --host');
-    } else if (a === '--with-deep-modules') {
-      opts.withDeepModules = true;
-    } else if (a === '--with-fast') {
-      opts.withFast = true;
-    } else if (a === '--init') {
-      opts.init = true;
-    } else if (a === '--dry-run') {
-      opts.dryRun = true;
-    } else if (a === '--cwd') {
-      opts.cwd = path.resolve(readFlagValue(rest, i, '--cwd'));
-      i += 1;
-    } else if (a.startsWith('--cwd=')) {
-      const val = a.slice('--cwd='.length);
-      if (!val) throw new CliUsageError('Missing value for --cwd');
-      opts.cwd = path.resolve(val);
-    } else if (a === '--profile') {
-      opts.profile = readFlagValue(rest, i, '--profile');
-      i += 1;
-    } else if (a.startsWith('--profile=')) {
-      opts.profile = a.slice('--profile='.length);
-      if (!opts.profile) throw new CliUsageError('Missing value for --profile');
-    } else {
-      throw new CliUsageError(`Unknown argument "${a}"`);
+  let values;
+  try {
+    ({ values } = nodeParseArgs({
+      args: rest,
+      strict: true,
+      allowPositionals: false,
+      options: CLI_OPTIONS,
+    }));
+  } catch (err) {
+    const unknownMatch = err?.message?.match(/Unknown option '([^']+)'/);
+    if (unknownMatch) {
+      throw new CliUsageError(`Unknown argument "${unknownMatch[1]}"`);
     }
+    throw new CliUsageError(err.message);
   }
 
-  return { cmd: rawCmd, opts };
+  const host = requireNonEmptyFlag(values, 'host');
+  const profile = requireNonEmptyFlag(values, 'profile');
+  const rawCwd = requireNonEmptyFlag(values, 'cwd');
+
+  return {
+    cmd: rawCmd,
+    opts: {
+      host,
+      withDeepModules: values['with-deep-modules'],
+      withFast: values['with-fast'],
+      init: values.init,
+      dryRun: values['dry-run'],
+      cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
+      profile,
+      help: values.help,
+      version: values.version,
+    },
+  };
 }
 
 function main() {

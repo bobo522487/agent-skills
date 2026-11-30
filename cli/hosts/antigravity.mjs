@@ -33,21 +33,17 @@ export function installAntigravityHost(
     env = process.env,
     spawn = spawnSync,
     skipUpstream = false,
+    installUpstream = installUpstreamSkills,
+    patchSkills = patchAndVerifySkills,
   } = {}
 ) {
-  if (!skipUpstream) {
-    installUpstreamSkills({ targetAgent: 'antigravity', withDeepModules, dryRun });
-    if (!dryRun) {
-      patchAndVerifySkills(AUTO_INVOKE_SKILLS, (skill) => getSkillCandidateFiles(skill, env), { dryRun });
-    }
-  }
-
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-agy-'));
-  const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-agy-bak-'));
+  let backupDir = '';
   try {
+    // Phase 1: Assemble & strictly validate locally BEFORE mutating any global skills or plugin state.
     assembleAntigravityBundle(repoRoot, tmpDir);
     if (dryRun) {
-      return { host: 'antigravity', bundleDir: tmpDir, dryRun: true };
+      return { host: 'antigravity', dryRun: true };
     }
 
     const validate = spawn('agy', ['plugin', 'validate', '--strict', tmpDir], {
@@ -59,11 +55,17 @@ export function installAntigravityHost(
       throw new Error(`agy plugin validate --strict failed:\n${validate.stderr || validate.stdout}`);
     }
 
+    if (!skipUpstream) {
+      installUpstream({ targetAgent: 'antigravity', withDeepModules, dryRun: false });
+      patchSkills(AUTO_INVOKE_SKILLS, (skill) => getSkillCandidateFiles(skill, env), { dryRun: false });
+    }
+
     const existingDir = getPluginCandidates('sdd-forge', env).find((dir) =>
       fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
     );
     let hasBackup = false;
     if (existingDir) {
+      backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-agy-bak-'));
       copyDir(existingDir, backupDir);
       hasBackup = true;
     }
@@ -97,11 +99,16 @@ export function installAntigravityHost(
       }
       throw new Error('agy plugin install failed');
     }
-    spawn('agy', ['plugin', 'enable', 'sdd-forge'], {
-      stdio: 'ignore',
+
+    const enable = spawn('agy', ['plugin', 'enable', 'sdd-forge'], {
+      encoding: 'utf8',
       env,
       shell: process.platform === 'win32',
     });
+    if (enable.error || enable.status !== 0) {
+      const detail = (enable.stderr || enable.stdout || enable.error?.message || '').trim();
+      throw new Error(`agy plugin enable sdd-forge failed${detail ? `: ${detail}` : ''}`);
+    }
 
     if (withFast) {
       const fast = spawn('npx', ['-y', 'agy-fast', 'install'], {
@@ -117,7 +124,7 @@ export function installAntigravityHost(
     return { host: 'antigravity', installed: true };
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
-    fs.rmSync(backupDir, { recursive: true, force: true });
+    if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
   }
 }
 

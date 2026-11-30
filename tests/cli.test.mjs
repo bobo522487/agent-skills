@@ -5,9 +5,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { antigravityAdapter, assembleAntigravityBundle } from '../cli/hosts/antigravity.mjs';
+import { antigravityAdapter, assembleAntigravityBundle, installAntigravityHost } from '../cli/hosts/antigravity.mjs';
 import { dshAdapter, installDshHost } from '../cli/hosts/dsh.mjs';
-import { resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
+import { CliUsageError, parseCliArgs, resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
+import { atomicInstallDir } from '../cli/lib/staging.mjs';
 import { AUTO_INVOKE_SKILLS, patchAndVerifySkills, patchSkillFile } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
@@ -70,8 +71,12 @@ test('assembleAntigravityBundle creates self-contained plugin bundle with valid 
   }
 });
 
-test('installDshHost stages a valid DSH bundle and registers it in the selected profile', () => {
-  const dshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-inst-'));
+test('installDshHost stages a valid DSH bundle, handles symlinked plugin dirs, and registers it in the selected profile', () => {
+  const realRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-inst-'));
+  const linkBase = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-link-'));
+  const dshRoot = path.join(linkBase, 'plugins-link');
+  fs.symlinkSync(realRoot, dshRoot, 'dir');
+
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-home-'));
   const env = { DSH_PLUGINS_DIR: dshRoot, DSH_HOME: home };
   const calls = [];
@@ -98,6 +103,7 @@ test('installDshHost stages a valid DSH bundle and registers it in the selected 
     assert.equal(res.registered, true);
     assert.equal(res.profile, 'probe');
     assert.deepEqual(calls[0].args, ['plugin', '--profile', 'probe', 'add', res.targetDir]);
+    assert.equal(calls[0].opts.shell, process.platform === 'win32');
     assert.equal(fs.existsSync(path.join(res.targetDir, 'adapters', 'dsh', 'index.mjs')), true);
     assert.equal(fs.existsSync(path.join(res.targetDir, 'core', 'review-scope.mjs')), true);
     assert.equal(fs.existsSync(path.join(res.targetDir, 'cordis.patch.yml')), true);
@@ -107,7 +113,8 @@ test('installDshHost stages a valid DSH bundle and registers it in the selected 
     assert.equal(manifest.exports['.'], './adapters/dsh/index.mjs');
     assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml');
   } finally {
-    fs.rmSync(dshRoot, { recursive: true, force: true });
+    fs.rmSync(realRoot, { recursive: true, force: true });
+    fs.rmSync(linkBase, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
@@ -206,6 +213,7 @@ test('cli runs when invoked through a symlinked bin entry', () => {
     assert.equal(parsed.ok, true);
     assert.equal(parsed.results[0].host, 'antigravity');
     assert.equal(parsed.results[0].dryRun, true);
+    assert.equal('bundleDir' in parsed.results[0], false);
 
     const viaReal = spawnSync(process.execPath, [real, 'install', '--host', 'antigravity', '--dry-run'], {
       encoding: 'utf8',
@@ -220,10 +228,6 @@ test('cli runs when invoked through a symlinked bin entry', () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
-
-import { atomicInstallDir } from '../cli/lib/staging.mjs';
-import { installAntigravityHost } from '../cli/hosts/antigravity.mjs';
-import { CliUsageError, parseCliArgs } from '../cli/index.mjs';
 
 test('atomicInstallDir rolls back previous installation when swap rename fails', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-stage-rb-'));
@@ -266,7 +270,7 @@ test('atomicInstallDir rolls back previous installation when swap rename fails',
   }
 });
 
-test('installAntigravityHost restores previous plugin when install fails after uninstall', () => {
+test('installAntigravityHost validates before mutating upstream skills, checks enable status, and restores on failure', () => {
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-rb-'));
   const existing = path.join(gemHome, 'config', 'plugins', 'sdd-forge');
   try {
@@ -277,8 +281,27 @@ test('installAntigravityHost restores previous plugin when install fails after u
       'utf8'
     );
 
+    // 1. Strict validation failure must abort BEFORE touching upstream skills.
+    let upstreamCalled = false;
+    assert.throws(
+      () =>
+        installAntigravityHost(REPO_ROOT, {
+          env: { GEMINI_HOME: gemHome },
+          spawn: () => ({ status: 1, stdout: '', stderr: 'invalid manifest' }),
+          installUpstream: () => {
+            upstreamCalled = true;
+          },
+          patchSkills: () => {
+            upstreamCalled = true;
+          },
+        }),
+      /agy plugin validate --strict failed/
+    );
+    assert.equal(upstreamCalled, false);
+
+    // 2. Install failure after uninstall restores previous plugin from backup.
     const calls = [];
-    const spawn = (cmd, args) => {
+    const spawnFailInstall = (cmd, args) => {
       calls.push([cmd, ...args]);
       if (args[1] === 'install' && !args[2].includes('bak-')) {
         return { status: 1, stdout: '', stderr: 'disk full' };
@@ -290,7 +313,7 @@ test('installAntigravityHost restores previous plugin when install fails after u
       () =>
         installAntigravityHost(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
-          spawn,
+          spawn: spawnFailInstall,
           skipUpstream: true,
         }),
       /previous sdd-forge installation restored/
@@ -298,6 +321,20 @@ test('installAntigravityHost restores previous plugin when install fails after u
 
     const restoreCall = calls.find((c) => c[2] === 'install' && c[3].includes('bak-'));
     assert.ok(restoreCall, 'expected rollback install from backup dir');
+
+    // 3. Enable failure must NOT silently report installed: true.
+    assert.throws(
+      () =>
+        installAntigravityHost(REPO_ROOT, {
+          env: { GEMINI_HOME: gemHome },
+          spawn: (_cmd, args) =>
+            args[1] === 'enable'
+              ? { status: 1, stdout: '', stderr: 'permission denied' }
+              : { status: 0, stdout: '', stderr: '' },
+          skipUpstream: true,
+        }),
+      /agy plugin enable sdd-forge failed/
+    );
   } finally {
     fs.rmSync(gemHome, { recursive: true, force: true });
   }
