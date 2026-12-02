@@ -76,7 +76,14 @@ async function fetchReleaseJson(fetchImpl, url, headers, timeoutMs) {
     );
     fetchPromise.catch(() => {});
     const res = await Promise.race([fetchPromise, timeoutPromise]);
-    if (!res || !res.ok || typeof res.json !== 'function') return null;
+    if (!res || !res.ok || typeof res.json !== 'function') {
+      try {
+        res?.body?.cancel?.()?.catch?.(() => {});
+      } catch {
+        // fail-open
+      }
+      return null;
+    }
     const jsonPromise = Promise.resolve().then(() => res.json());
     jsonPromise.catch(() => {});
     return await Promise.race([jsonPromise, timeoutPromise]);
@@ -123,8 +130,8 @@ export function clearUpdateCache(target) {
   } else if (typeof target === 'string') {
     cachePath = target.trim();
   } else if (typeof target === 'object') {
-    if (typeof target.cachePath === 'string') {
-      cachePath = target.cachePath.trim();
+    if ('cachePath' in target && target.cachePath !== undefined) {
+      cachePath = typeof target.cachePath === 'string' ? target.cachePath.trim() : '';
     } else if (target.env && typeof target.env === 'object') {
       cachePath = resolveCachePath(target.env);
     } else {

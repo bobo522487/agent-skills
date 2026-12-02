@@ -12,15 +12,24 @@ import { copyDir } from '../lib/staging.mjs';
 const BUNDLE_NAME = 'sdd-forge';
 const DSH_COMMAND_TIMEOUT_MS = 120_000;
 
-function atomicInstallDir(targetDir, populateFn, { renameSync = fs.renameSync } = {}) {
+function safeRemoveDir(dir, rmSync = fs.rmSync) {
+  if (!dir) return;
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup; never mask install or rollback errors.
+  }
+}
+
+function atomicInstallDir(targetDir, populateFn, { renameSync = fs.renameSync, rmSync = fs.rmSync } = {}) {
   const parentDir = path.dirname(targetDir);
   const suffix = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
   const tmpDir = `${targetDir}.staging-${suffix}`;
   const bakDir = `${targetDir}.bak-${suffix}`;
 
   fs.mkdirSync(parentDir, { recursive: true });
-  fs.rmSync(tmpDir, { recursive: true, force: true });
-  fs.rmSync(bakDir, { recursive: true, force: true });
+  safeRemoveDir(tmpDir, rmSync);
+  safeRemoveDir(bakDir, rmSync);
 
   let backedUp = false;
   try {
@@ -33,7 +42,7 @@ function atomicInstallDir(targetDir, populateFn, { renameSync = fs.renameSync } 
   } catch (err) {
     if (backedUp && fs.existsSync(bakDir) && !fs.existsSync(targetDir)) {
       try {
-        fs.renameSync(bakDir, targetDir);
+        renameSync(bakDir, targetDir);
       } catch (rollbackErr) {
         err.message = `${err.message} (rollback failed: ${rollbackErr.message}; backup kept at ${bakDir})`;
         throw err;
@@ -41,9 +50,9 @@ function atomicInstallDir(targetDir, populateFn, { renameSync = fs.renameSync } 
     }
     throw err;
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    safeRemoveDir(tmpDir, rmSync);
     if (backedUp && fs.existsSync(targetDir)) {
-      fs.rmSync(bakDir, { recursive: true, force: true });
+      safeRemoveDir(bakDir, rmSync);
     }
   }
 }
@@ -94,7 +103,7 @@ export function readDshRegistration(profileDir, pluginDir) {
 
 export function installDshHost(
   repoRoot,
-  { dryRun = false, env = process.env, profile, spawn, renameSync = fs.renameSync } = {}
+  { dryRun = false, env = process.env, profile, spawn, renameSync = fs.renameSync, rmSync = fs.rmSync } = {}
 ) {
   const targetDir = resolveDshPluginDir(env);
   const resolved = resolveDshProfile(env, { profile });
@@ -113,7 +122,7 @@ export function installDshHost(
         fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
       }
     },
-    { renameSync }
+    { renameSync, rmSync }
   );
 
   // Bare absolute path makes pnpm create a `link:` dependency, so later

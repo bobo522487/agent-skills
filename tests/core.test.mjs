@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   getFrontmatterField,
   hasFrontmatterKey,
@@ -863,6 +863,52 @@ test('evaluateUpdateNotice consolidates env config, 24h staleness, notice format
     assert.equal(fs.existsSync(cacheFile), false);
 
     clearUpdateCache('');
+
+    // Explicit invalid cachePath values must be safe no-ops without falling back to env or default ~/.sdd-forge/update-cache.json.
+    for (const badCachePath of [null, '', '   ', 123]) {
+      fs.writeFileSync(cacheFile, '{}', 'utf8');
+      clearUpdateCache({ cachePath: badCachePath, env: { SDD_FORGE_UPDATE_CACHE: cacheFile } });
+      assert.equal(fs.existsSync(cacheFile), true, `expected ${String(badCachePath)} not to fall back to env`);
+
+      clearUpdateCache({ cachePath: badCachePath, SDD_FORGE_UPDATE_CACHE: cacheFile });
+      assert.equal(fs.existsSync(cacheFile), true, `expected ${String(badCachePath)} not to fall back to top-level env`);
+    }
+
+    clearUpdateCache({ cachePath: undefined, env: { SDD_FORGE_UPDATE_CACHE: cacheFile } });
+    assert.equal(fs.existsSync(cacheFile), false);
+
+    // Default cache path protection under isolated HOME without mutating process.env.HOME
+    const fakeHome = path.join(dir, 'fake-home');
+    const defaultCache = path.join(fakeHome, '.sdd-forge', 'update-cache.json');
+    fs.mkdirSync(path.dirname(defaultCache), { recursive: true });
+    fs.writeFileSync(defaultCache, '{}', 'utf8');
+    const updateCheckUrl = pathToFileURL(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'update-check.mjs')
+    ).href;
+    const guardChild = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { clearUpdateCache } from ${JSON.stringify(updateCheckUrl)};
+for (const v of [null, '', '   ', 123]) clearUpdateCache({ cachePath: v });`,
+      ],
+      { encoding: 'utf8', env: { HOME: fakeHome, USERPROFILE: fakeHome } }
+    );
+    assert.equal(guardChild.status, 0, guardChild.stderr);
+    assert.equal(fs.existsSync(defaultCache), true, 'explicit invalid cachePath must not delete default cache');
+
+    const clearChild = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { clearUpdateCache } from ${JSON.stringify(updateCheckUrl)}; clearUpdateCache({});`,
+      ],
+      { encoding: 'utf8', env: { HOME: fakeHome, USERPROFILE: fakeHome } }
+    );
+    assert.equal(clearChild.status, 0, clearChild.stderr);
+    assert.equal(fs.existsSync(defaultCache), false, 'empty object should still resolve default cache in isolated HOME');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -901,14 +947,63 @@ test('refreshUpdateCache uses injected fetchImpl seam with headers, atomic write
     assert.deepEqual(fs.readdirSync(dir), ['cache.json']);
 
     let capturedTimeoutSignal = null;
+    let cancelled404 = false;
+    let cancelled500 = false;
+    let cancelledSync = false;
     const failureCases = [
       {
         name: 'HTTP 404',
-        opts: { env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, fetchImpl: async () => ({ ok: false, status: 404 }) },
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          fetchImpl: async () => ({
+            ok: false,
+            status: 404,
+            body: {
+              cancel: () => {
+                cancelled404 = true;
+                return Promise.resolve();
+              },
+            },
+          }),
+        },
       },
       {
         name: 'HTTP 500',
-        opts: { env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, fetchImpl: async () => ({ ok: false, status: 500 }) },
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          fetchImpl: async () => ({
+            ok: false,
+            status: 500,
+            body: {
+              cancel: () => {
+                cancelled500 = true;
+                return Promise.reject(new Error('stream locked'));
+              },
+            },
+          }),
+        },
+      },
+      {
+        name: 'HTTP 502 sync cancel',
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          fetchImpl: async () => ({
+            ok: false,
+            status: 502,
+            body: {
+              cancel: () => {
+                cancelledSync = true;
+              },
+            },
+          }),
+        },
+      },
+      {
+        name: 'HTTP 503 without body',
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          fetchImpl: async () => ({ ok: false, status: 503 }),
+        },
       },
       {
         name: 'network error',
@@ -959,6 +1054,9 @@ test('refreshUpdateCache uses injected fetchImpl seam with headers, atomic write
       assert.deepEqual(fs.readdirSync(dir), ['cache.json'], `leftover temp file on ${c.name}`);
     }
     assert.equal(capturedTimeoutSignal?.aborted, true);
+    assert.equal(cancelled404, true);
+    assert.equal(cancelled500, true);
+    assert.equal(cancelledSync, true);
 
     let called = false;
     const guardFetch = async () => {

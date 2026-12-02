@@ -6,10 +6,8 @@ export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 const WINDOWS_CMD_SHIMS = new Set(['agy', 'dsh', 'npx', 'npm', 'pnpm', 'yarn']);
 
-function resolveTimeoutMs(timeoutMs, fallback = DEFAULT_COMMAND_TIMEOUT_MS) {
-  return typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
-    ? timeoutMs
-    : fallback;
+function resolvePositiveNumber(value, fallback) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 function resolvePlatformCommand(command, { platform = process.platform, shell } = {}) {
@@ -110,19 +108,27 @@ export function createCommandRunner({
   platform = process.platform,
   defaultTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
 } = {}) {
-  const baseTimeoutMs = resolveTimeoutMs(defaultTimeoutMs, DEFAULT_COMMAND_TIMEOUT_MS);
+  const baseTimeoutMs = resolvePositiveNumber(defaultTimeoutMs, DEFAULT_COMMAND_TIMEOUT_MS);
 
   return function run(command, args = [], options = {}) {
+    if (typeof command !== 'string' || !command.trim()) {
+      throw new TypeError('command must be a non-empty string');
+    }
+    if (!Array.isArray(args)) {
+      throw new TypeError('args must be an array');
+    }
+    const safeOptions = options && typeof options === 'object' ? options : {};
     const {
       cwd,
       env,
       stdio,
       shell,
       timeoutMs,
-      maxBuffer = DEFAULT_MAX_BUFFER,
-    } = options;
+      maxBuffer,
+    } = safeOptions;
 
-    const effectiveTimeoutMs = resolveTimeoutMs(timeoutMs, baseTimeoutMs);
+    const effectiveTimeoutMs = resolvePositiveNumber(timeoutMs, baseTimeoutMs);
+    const effectiveMaxBuffer = resolvePositiveNumber(maxBuffer, DEFAULT_MAX_BUFFER);
     const { execCommand, shell: resolvedShell } = resolvePlatformCommand(command, {
       platform,
       shell,
@@ -131,7 +137,7 @@ export function createCommandRunner({
     const spawnOpts = {
       encoding: 'utf8',
       timeout: effectiveTimeoutMs,
-      maxBuffer,
+      maxBuffer: effectiveMaxBuffer,
       windowsHide: true,
       shell: resolvedShell,
     };
@@ -158,6 +164,7 @@ export function createCommandRunner({
 
 /** Run a single external command using the unified runner defaults. */
 export function runCommand(command, args = [], options = {}) {
-  const { spawn = spawnSync, platform = process.platform, ...runOptions } = options;
+  const safeOptions = options && typeof options === 'object' ? options : {};
+  const { spawn = spawnSync, platform = process.platform, ...runOptions } = safeOptions;
   return createCommandRunner({ spawn, platform })(command, args, runOptions);
 }

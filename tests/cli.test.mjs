@@ -521,6 +521,96 @@ test('staging module exposes only copyDir while installDshHost performs private 
         }),
       /dsh plugin add 失败.*exit 1/
     );
+
+    // 4. finally cleanup failure (rmSync EPERM) never masks primary swap error or rollback error.
+    {
+      // 4a. Swap fails, rollback succeeds, finally rmSync throws EPERM -> primary error surfaces.
+      const cleanRootA = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-rm-a-'));
+      const targetA = path.join(cleanRootA, 'sdd-forge');
+      try {
+        fs.mkdirSync(targetA, { recursive: true });
+        fs.writeFileSync(path.join(targetA, 'marker.txt'), 'v-old', 'utf8');
+
+        let renameCountA = 0;
+        let swapFailedA = false;
+        let spawnCalledA = false;
+        const finallyRmDirsA = [];
+        assert.throws(
+          () =>
+            installDshHost(REPO_ROOT, {
+              env: { DSH_PLUGINS_DIR: cleanRootA, DSH_HOME: home },
+              profile: 'probe',
+              renameSync: (src, dest) => {
+                renameCountA += 1;
+                if (renameCountA === 2) {
+                  swapFailedA = true;
+                  const err = new Error('swap EBUSY primary');
+                  err.code = 'EBUSY';
+                  throw err;
+                }
+                return fs.renameSync(src, dest);
+              },
+              rmSync: (dirPath) => {
+                if (swapFailedA) finallyRmDirsA.push(dirPath);
+                throw Object.assign(new Error('cleanup EPERM'), { code: 'EPERM' });
+              },
+              spawn: () => {
+                spawnCalledA = true;
+                return { status: 0, stdout: '', stderr: '' };
+              },
+            }),
+          /swap EBUSY primary/
+        );
+        assert.equal(spawnCalledA, false);
+        assert.equal(fs.readFileSync(path.join(targetA, 'marker.txt'), 'utf8'), 'v-old');
+        assert.equal(finallyRmDirsA.some((d) => d.includes('.staging-')), true);
+        assert.equal(finallyRmDirsA.some((d) => d.includes('.bak-')), true);
+      } finally {
+        fs.rmSync(cleanRootA, { recursive: true, force: true });
+      }
+
+      // 4b. Swap fails AND rollback fails, finally rmSync throws EPERM -> combined primary+rollback error surfaces and backup is kept.
+      const cleanRootB = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-rm-b-'));
+      const targetB = path.join(cleanRootB, 'sdd-forge');
+      try {
+        fs.mkdirSync(targetB, { recursive: true });
+        fs.writeFileSync(path.join(targetB, 'marker.txt'), 'v-old', 'utf8');
+
+        let renameCountB = 0;
+        let swapFailedB = false;
+        const finallyRmDirsB = [];
+        assert.throws(
+          () =>
+            installDshHost(REPO_ROOT, {
+              env: { DSH_PLUGINS_DIR: cleanRootB, DSH_HOME: home },
+              profile: 'probe',
+              renameSync: (src, dest) => {
+                renameCountB += 1;
+                if (renameCountB === 2) {
+                  swapFailedB = true;
+                  throw Object.assign(new Error('swap EBUSY primary'), { code: 'EBUSY' });
+                }
+                if (renameCountB === 3) {
+                  throw Object.assign(new Error('rollback EACCES'), { code: 'EACCES' });
+                }
+                return fs.renameSync(src, dest);
+              },
+              rmSync: (dirPath) => {
+                if (swapFailedB) finallyRmDirsB.push(dirPath);
+                throw Object.assign(new Error('cleanup EPERM'), { code: 'EPERM' });
+              },
+            }),
+          (err) => /swap EBUSY primary/.test(err.message) && /rollback failed: rollback EACCES/.test(err.message)
+        );
+        assert.equal(finallyRmDirsB.some((d) => d.includes('.staging-')), true);
+        assert.equal(finallyRmDirsB.some((d) => d.includes('.bak-')), false);
+        const bakDirName = fs.readdirSync(cleanRootB).find((name) => name.includes('.bak-'));
+        assert.ok(bakDirName, 'expected backup dir to be preserved when rollback fails');
+        assert.equal(fs.readFileSync(path.join(cleanRootB, bakDirName, 'marker.txt'), 'utf8'), 'v-old');
+      } finally {
+        fs.rmSync(cleanRootB, { recursive: true, force: true });
+      }
+    }
   } finally {
     fs.rmSync(dshRoot, { recursive: true, force: true });
     fs.rmSync(home, { recursive: true, force: true });
@@ -1114,6 +1204,100 @@ test('command-runner enforces positive default timeout, resolves Windows shims, 
   });
   assert.equal(directOpts[0].timeout, 30_000);
   assert.equal(directOpts[0].windowsHide, true);
+
+  // Input validation & maxBuffer protection on both createCommandRunner and runCommand.
+  let guardSpawnCalls = 0;
+  const guardedOpts = [];
+  const guardedArgs = [];
+  const guardedRunner = createCommandRunner({
+    platform: 'linux',
+    spawn: (_cmd, args, opts) => {
+      guardSpawnCalls += 1;
+      guardedArgs.push(args);
+      guardedOpts.push(opts);
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+
+  for (const badCmd of ['', '   ', null, undefined, 123, {}]) {
+    const before = guardSpawnCalls;
+    assert.throws(
+      () => guardedRunner(badCmd, []),
+      (err) => err instanceof TypeError && /command/i.test(err.message)
+    );
+    assert.throws(
+      () =>
+        runCommand(badCmd, [], {
+          spawn: () => {
+            guardSpawnCalls += 1;
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        }),
+      (err) => err instanceof TypeError && /command/i.test(err.message)
+    );
+    assert.equal(guardSpawnCalls, before);
+  }
+
+  for (const badArgs of [null, '--help', 123, {}]) {
+    const before = guardSpawnCalls;
+    assert.throws(
+      () => guardedRunner('agy', badArgs),
+      (err) => err instanceof TypeError && /args/i.test(err.message)
+    );
+    assert.throws(
+      () =>
+        runCommand('agy', badArgs, {
+          spawn: () => {
+            guardSpawnCalls += 1;
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        }),
+      (err) => err instanceof TypeError && /args/i.test(err.message)
+    );
+    assert.equal(guardSpawnCalls, before);
+  }
+
+  const omittedRunnerRes = guardedRunner('agy');
+  assert.equal(omittedRunnerRes.ok, true);
+  assert.deepEqual(omittedRunnerRes.args, []);
+  const omittedDirectRes = runCommand('agy', undefined, {
+    platform: 'linux',
+    spawn: (_cmd, args, opts) => {
+      guardedArgs.push(args);
+      guardedOpts.push(opts);
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  assert.equal(omittedDirectRes.ok, true);
+  assert.deepEqual(omittedDirectRes.args, []);
+
+  for (const maxBuffer of [undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, '1024']) {
+    guardedRunner('agy', ['status'], maxBuffer === undefined ? {} : { maxBuffer });
+    runCommand('agy', ['status'], {
+      platform: 'linux',
+      ...(maxBuffer === undefined ? {} : { maxBuffer }),
+      spawn: (_cmd, args, opts) => {
+        guardedArgs.push(args);
+        guardedOpts.push(opts);
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    });
+  }
+  guardedRunner('agy', ['status'], { maxBuffer: 4096 });
+  runCommand('agy', ['status'], {
+    platform: 'linux',
+    maxBuffer: 4096,
+    spawn: (_cmd, args, opts) => {
+      guardedArgs.push(args);
+      guardedOpts.push(opts);
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  const defaultMaxBuffer = 10 * 1024 * 1024;
+  assert.deepEqual(
+    guardedOpts.map((o) => o.maxBuffer),
+    [...new Array(14).fill(defaultMaxBuffer), 4096, 4096]
+  );
 
   // Windows shim resolution vs POSIX.
   const winCalls = [];
