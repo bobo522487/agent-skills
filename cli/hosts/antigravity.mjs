@@ -1,13 +1,62 @@
 // Antigravity host adapter: bundle assembly, strict validation install with rollback, and local doctor diagnostics.
 
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getPluginCandidates, getSkillCandidateFiles } from '../../adapters/antigravity/lib/runtime.mjs';
 import { hasFrontmatterKey } from '../../core/lib/frontmatter.mjs';
+import { createCommandRunner } from '../lib/command-runner.mjs';
 import { copyDir } from '../lib/staging.mjs';
 import { AUTO_INVOKE_SKILLS, installUpstreamSkills, patchAndVerifySkills } from '../upstream-skills.mjs';
+
+const INSTALL_TIMEOUT_MS = 120_000;
+
+function safeRemoveDir(dir) {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup; never mask install or rollback errors.
+  }
+}
+
+function rollbackAndThrow({ run, env, stepLabel, failure, backupDir, cleanupNewInstall = false }) {
+  if (!backupDir) {
+    if (cleanupNewInstall) {
+      const cleanup = run('agy', ['plugin', 'uninstall', 'sdd-forge'], { env });
+      if (!cleanup.ok) {
+        throw new Error(
+          `${stepLabel} failed (${failure.summary}); failed to clean up incomplete installation (${cleanup.summary})`
+        );
+      }
+      throw new Error(`${stepLabel} failed (${failure.summary}); incomplete installation cleaned up`);
+    }
+    throw new Error(`${stepLabel} failed (${failure.summary})`);
+  }
+
+  const rollbackUninstall = run('agy', ['plugin', 'uninstall', 'sdd-forge'], { env });
+  const restore = run('agy', ['plugin', 'install', backupDir], {
+    env,
+    timeoutMs: INSTALL_TIMEOUT_MS,
+  });
+  if (!restore.ok) {
+    const uninstallNote = rollbackUninstall.ok
+      ? ''
+      : `; rollback uninstall failed (${rollbackUninstall.summary})`;
+    throw new Error(
+      `${stepLabel} failed (${failure.summary}) and rollback restore also failed (${restore.summary}${uninstallNote})`
+    );
+  }
+
+  const reenable = run('agy', ['plugin', 'enable', 'sdd-forge'], { env });
+  if (!reenable.ok) {
+    throw new Error(
+      `${stepLabel} failed (${failure.summary}); rollback restored previous plugin but failed to re-enable (${reenable.summary})`
+    );
+  }
+
+  throw new Error(`${stepLabel} failed (${failure.summary}); previous sdd-forge installation restored`);
+}
 
 export function assembleAntigravityBundle(repoRoot, destDir) {
   const agyDir = path.join(repoRoot, 'adapters', 'antigravity');
@@ -31,12 +80,13 @@ export function installAntigravityHost(
     withFast = false,
     dryRun = false,
     env = process.env,
-    spawn = spawnSync,
+    spawn,
     skipUpstream = false,
     installUpstream = installUpstreamSkills,
     patchSkills = patchAndVerifySkills,
   } = {}
 ) {
+  const run = createCommandRunner({ spawn });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-agy-'));
   let backupDir = '';
   try {
@@ -46,13 +96,9 @@ export function installAntigravityHost(
       return { host: 'antigravity', dryRun: true };
     }
 
-    const validate = spawn('agy', ['plugin', 'validate', '--strict', tmpDir], {
-      encoding: 'utf8',
-      env,
-      shell: process.platform === 'win32',
-    });
-    if (validate.error || validate.status !== 0) {
-      throw new Error(`agy plugin validate --strict failed:\n${validate.stderr || validate.stdout}`);
+    const validate = run('agy', ['plugin', 'validate', '--strict', tmpDir], { env });
+    if (!validate.ok) {
+      throw new Error(`agy plugin validate --strict failed:\n${validate.summary}`);
     }
 
     if (!skipUpstream) {
@@ -63,68 +109,55 @@ export function installAntigravityHost(
     const existingDir = getPluginCandidates('sdd-forge', env).find((dir) =>
       fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
     );
-    let hasBackup = false;
     if (existingDir) {
       backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-agy-bak-'));
       copyDir(existingDir, backupDir);
-      hasBackup = true;
     }
 
-    spawn('agy', ['plugin', 'uninstall', 'sdd-forge'], {
-      stdio: 'ignore',
+    run('agy', ['plugin', 'uninstall', 'sdd-forge'], { env, stdio: 'ignore' });
+    const install = run('agy', ['plugin', 'install', tmpDir], {
       env,
-      shell: process.platform === 'win32',
-    });
-    const install = spawn('agy', ['plugin', 'install', tmpDir], {
       stdio: 'inherit',
-      env,
-      shell: process.platform === 'win32',
+      timeoutMs: INSTALL_TIMEOUT_MS,
     });
-    if (install.error || install.status !== 0) {
-      if (hasBackup) {
-        const restore = spawn('agy', ['plugin', 'install', backupDir], {
-          stdio: 'ignore',
-          env,
-          shell: process.platform === 'win32',
-        });
-        if (!restore.error && restore.status === 0) {
-          spawn('agy', ['plugin', 'enable', 'sdd-forge'], {
-            stdio: 'ignore',
-            env,
-            shell: process.platform === 'win32',
-          });
-          throw new Error('agy plugin install failed (previous sdd-forge installation restored)');
-        }
-        throw new Error('agy plugin install failed and rollback restore also failed');
-      }
-      throw new Error('agy plugin install failed');
+    if (!install.ok) {
+      rollbackAndThrow({
+        run,
+        env,
+        stepLabel: 'agy plugin install',
+        failure: install,
+        backupDir,
+        cleanupNewInstall: false,
+      });
     }
 
-    const enable = spawn('agy', ['plugin', 'enable', 'sdd-forge'], {
-      encoding: 'utf8',
-      env,
-      shell: process.platform === 'win32',
-    });
-    if (enable.error || enable.status !== 0) {
-      const detail = (enable.stderr || enable.stdout || enable.error?.message || '').trim();
-      throw new Error(`agy plugin enable sdd-forge failed${detail ? `: ${detail}` : ''}`);
+    const enable = run('agy', ['plugin', 'enable', 'sdd-forge'], { env });
+    if (!enable.ok) {
+      rollbackAndThrow({
+        run,
+        env,
+        stepLabel: 'agy plugin enable sdd-forge',
+        failure: enable,
+        backupDir,
+        cleanupNewInstall: true,
+      });
     }
 
     if (withFast) {
-      const fast = spawn('npx', ['-y', 'agy-fast', 'install'], {
-        stdio: 'inherit',
+      const fast = run('npx', ['-y', 'agy-fast', 'install'], {
         env,
-        shell: process.platform === 'win32',
+        stdio: 'inherit',
+        timeoutMs: INSTALL_TIMEOUT_MS,
       });
-      if (fast.error || fast.status !== 0) {
-        throw new Error('agy-fast install failed');
+      if (!fast.ok) {
+        throw new Error(`agy-fast install failed: ${fast.summary}`);
       }
     }
 
     return { host: 'antigravity', installed: true };
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-    if (backupDir) fs.rmSync(backupDir, { recursive: true, force: true });
+    safeRemoveDir(tmpDir);
+    safeRemoveDir(backupDir);
   }
 }
 

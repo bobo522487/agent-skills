@@ -6,9 +6,12 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { antigravityAdapter, assembleAntigravityBundle, installAntigravityHost } from '../cli/hosts/antigravity.mjs';
+import * as dshMod from '../cli/hosts/dsh.mjs';
 import { dshAdapter, installDshHost } from '../cli/hosts/dsh.mjs';
 import { CliUsageError, parseCliArgs, resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
-import { atomicInstallDir } from '../cli/lib/staging.mjs';
+import * as commandRunnerMod from '../cli/lib/command-runner.mjs';
+import { DEFAULT_COMMAND_TIMEOUT_MS, createCommandRunner, runCommand } from '../cli/lib/command-runner.mjs';
+import * as stagingMod from '../cli/lib/staging.mjs';
 import { AUTO_INVOKE_SKILLS, patchAndVerifySkills, patchSkillFile } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
@@ -229,44 +232,128 @@ test('cli runs when invoked through a symlinked bin entry', () => {
   }
 });
 
-test('atomicInstallDir rolls back previous installation when swap rename fails', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-stage-rb-'));
-  const target = path.join(root, 'sdd-forge');
+test('staging module exposes only copyDir while installDshHost performs private atomic install with rollback and unified runner errors', () => {
+  assert.deepEqual(Object.keys(stagingMod), ['copyDir']);
+  assert.equal('atomicInstallDir' in dshMod, false);
+
+  const dshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-atomic-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-atomic-home-'));
+  const target = path.join(dshRoot, 'sdd-forge');
+  const env = { DSH_PLUGINS_DIR: dshRoot, DSH_HOME: home };
   try {
+    // 1. Swap rename failure rolls back previous DSH plugin dir, cleans staging/bak, and skips CLI spawn.
     fs.mkdirSync(target, { recursive: true });
     fs.writeFileSync(path.join(target, 'marker.txt'), 'v-old', 'utf8');
 
-    let calls = 0;
-    const failingRename = (src, dest) => {
-      calls += 1;
-      if (calls === 2) {
-        const err = new Error('EBUSY simulated');
-        err.code = 'EBUSY';
-        throw err;
-      }
-      return fs.renameSync(src, dest);
-    };
+    let renameCalls = 0;
+    let spawnCalled = false;
+    assert.throws(
+      () =>
+        installDshHost(REPO_ROOT, {
+          env,
+          profile: 'probe',
+          renameSync: (src, dest) => {
+            renameCalls += 1;
+            if (renameCalls === 2) {
+              const err = new Error('EBUSY simulated');
+              err.code = 'EBUSY';
+              throw err;
+            }
+            return fs.renameSync(src, dest);
+          },
+          spawn: () => {
+            spawnCalled = true;
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        }),
+      /EBUSY simulated/
+    );
+    assert.equal(spawnCalled, false);
+    assert.equal(fs.readFileSync(path.join(target, 'marker.txt'), 'utf8'), 'v-old');
+    assert.equal(
+      fs.readdirSync(dshRoot).some((name) => name.includes('.staging-') || name.includes('.bak-')),
+      false
+    );
+
+    // 2. Atomic upgrade replaces stale files cleanly and passes unified runner options.
+    fs.writeFileSync(path.join(target, 'stale.txt'), 'old', 'utf8');
+    const seenCalls = [];
+    const okRes = installDshHost(REPO_ROOT, {
+      env,
+      profile: 'probe',
+      spawn: (cmd, args, opts) => {
+        seenCalls.push({ cmd, args, opts });
+        const profileDir = path.join(home, 'profiles', 'probe');
+        fs.mkdirSync(path.join(profileDir, 'node_modules'), { recursive: true });
+        fs.writeFileSync(
+          path.join(profileDir, 'package.json'),
+          JSON.stringify({
+            name: 'dsh-profile-probe',
+            private: true,
+            dependencies: { 'sdd-forge': target },
+            dsh: { profile: { bundles: ['sdd-forge'] } },
+          }),
+          'utf8'
+        );
+        fs.symlinkSync(target, path.join(profileDir, 'node_modules', 'sdd-forge'), 'dir');
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    });
+    assert.equal(okRes.installed, true);
+    assert.equal(fs.existsSync(path.join(target, 'stale.txt')), false);
+    assert.equal(fs.existsSync(path.join(target, 'adapters', 'dsh', 'index.mjs')), true);
+    assert.equal(
+      fs.readdirSync(dshRoot).some((name) => name.includes('.staging-') || name.includes('.bak-')),
+      false
+    );
+    assert.equal(seenCalls[0].opts.timeout, 120_000);
+    assert.equal(seenCalls[0].opts.windowsHide, true);
+
+    // 3. Unified runner error classification for dsh: ENOENT, ETIMEDOUT, non-zero exit.
+    assert.throws(
+      () =>
+        installDshHost(REPO_ROOT, {
+          env,
+          profile: 'probe',
+          spawn: () => ({
+            status: null,
+            signal: null,
+            error: Object.assign(new Error('spawn dsh ENOENT'), { code: 'ENOENT' }),
+            stdout: '',
+            stderr: '',
+          }),
+        }),
+      /dsh CLI 无法执行.*ENOENT/
+    );
 
     assert.throws(
       () =>
-        atomicInstallDir(
-          target,
-          (tmpDir) => {
-            fs.mkdirSync(tmpDir, { recursive: true });
-            fs.writeFileSync(path.join(tmpDir, 'marker.txt'), 'v-new', 'utf8');
-          },
-          { renameSync: failingRename }
-        ),
-      /EBUSY simulated/
+        installDshHost(REPO_ROOT, {
+          env,
+          profile: 'probe',
+          spawn: () => ({
+            status: null,
+            signal: 'SIGTERM',
+            error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }),
+            stdout: '',
+            stderr: '',
+          }),
+        }),
+      /dsh plugin add 超时.*timed out/
     );
 
-    assert.equal(fs.readFileSync(path.join(target, 'marker.txt'), 'utf8'), 'v-old');
-    assert.equal(
-      fs.readdirSync(root).some((name) => name.includes('.staging-') || name.includes('.bak-')),
-      false
+    assert.throws(
+      () =>
+        installDshHost(REPO_ROOT, {
+          env,
+          profile: 'probe',
+          spawn: () => ({ status: 1, stdout: '', stderr: 'pnpm install failed' }),
+        }),
+      /dsh plugin add 失败.*exit 1/
     );
   } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dshRoot, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 
@@ -417,4 +504,535 @@ test('CLI honors --host=antigravity in doctor, supports --help/--version, and re
   );
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /Unknown argument "--hosst"/);
+});
+
+test('parseCliArgs enforces strict per-command option contracts and rejects cross-command flags with exit 2', () => {
+  // Valid per-command combinations and command-scoped opts shapes.
+  const initDefault = parseCliArgs(['init']);
+  assert.equal(initDefault.cmd, 'init');
+  assert.equal(initDefault.opts.dryRun, false);
+  assert.equal('withFast' in initDefault.opts, false);
+  assert.equal('host' in initDefault.opts, false);
+  assert.equal('profile' in initDefault.opts, false);
+
+  const tmpCwd = path.join(os.tmpdir(), 'sdd-cli-cwd-check');
+  const initCwd = parseCliArgs(['init', '--cwd', tmpCwd, '--dry-run']);
+  assert.equal(initCwd.opts.cwd, path.resolve(tmpCwd));
+  assert.equal(initCwd.opts.dryRun, true);
+  assert.equal(parseCliArgs(['init', `--cwd=${tmpCwd}`, '--dry-run']).opts.cwd, path.resolve(tmpCwd));
+  assert.equal(parseCliArgs(['init', '--help']).opts.help, true);
+  assert.equal(parseCliArgs(['init', '-h']).opts.help, true);
+  assert.equal(parseCliArgs(['init', '--version']).opts.version, true);
+  assert.equal(parseCliArgs(['init', '-v']).opts.version, true);
+
+  const installFull = parseCliArgs([
+    'install',
+    '--host',
+    'all',
+    '--profile',
+    'web',
+    '--with-deep-modules',
+    '--with-fast',
+    '--init',
+    '--cwd',
+    tmpCwd,
+    '--dry-run',
+  ]);
+  assert.equal(installFull.cmd, 'install');
+  assert.equal(installFull.opts.host, 'all');
+  assert.equal(installFull.opts.profile, 'web');
+  assert.equal(installFull.opts.withDeepModules, true);
+  assert.equal(installFull.opts.withFast, true);
+  assert.equal(installFull.opts.init, true);
+  assert.equal(installFull.opts.cwd, path.resolve(tmpCwd));
+  assert.equal(installFull.opts.dryRun, true);
+  assert.equal(parseCliArgs(['install', '--host', 'antigravity']).opts.host, 'antigravity');
+  assert.equal(parseCliArgs(['install', '--host', 'dsh']).opts.host, 'dsh');
+  assert.equal(parseCliArgs(['install', '--help']).opts.help, true);
+  assert.equal(parseCliArgs(['install', '--version']).opts.version, true);
+
+  const doctorOpts = parseCliArgs(['doctor', '--host', 'dsh', '--profile', 'alpha']);
+  assert.equal(doctorOpts.cmd, 'doctor');
+  assert.equal(doctorOpts.opts.host, 'dsh');
+  assert.equal(doctorOpts.opts.profile, 'alpha');
+  assert.equal('dryRun' in doctorOpts.opts, false);
+  assert.equal('init' in doctorOpts.opts, false);
+  assert.equal('withFast' in doctorOpts.opts, false);
+  assert.equal('cwd' in doctorOpts.opts, false);
+  assert.equal(parseCliArgs(['doctor', '--host=antigravity']).opts.host, 'antigravity');
+  assert.equal(parseCliArgs(['doctor', '--profile', 'alpha']).opts.profile, 'alpha');
+  assert.equal(parseCliArgs(['doctor', '--help']).opts.help, true);
+  assert.equal(parseCliArgs(['doctor', '--version']).opts.version, true);
+
+  // Cross-command illegal flags.
+  for (const args of [
+    ['init', '--with-fast'],
+    ['init', '--host', 'dsh'],
+    ['init', '--host=dsh'],
+    ['init', '--profile', 'foo'],
+    ['init', '--with-deep-modules'],
+    ['init', '--init'],
+  ]) {
+    assert.throws(
+      () => parseCliArgs(args),
+      (err) => err instanceof CliUsageError && err.exitCode === 2 && /not supported for command "init"/.test(err.message),
+      `Expected init to reject ${args.join(' ')}`
+    );
+  }
+
+  for (const args of [
+    ['doctor', '--dry-run'],
+    ['doctor', '--init'],
+    ['doctor', '--with-fast'],
+    ['doctor', '--with-deep-modules'],
+    ['doctor', '--cwd', '/tmp'],
+  ]) {
+    assert.throws(
+      () => parseCliArgs(args),
+      (err) => err instanceof CliUsageError && err.exitCode === 2 && /not supported for command "doctor"/.test(err.message),
+      `Expected doctor to reject ${args.join(' ')}`
+    );
+  }
+
+  // install --cwd requires --init.
+  assert.throws(
+    () => parseCliArgs(['install', '--cwd', '/tmp']),
+    (err) => err instanceof CliUsageError && err.exitCode === 2 && /requires "--init"/.test(err.message)
+  );
+
+  // Invalid host values rejected eagerly at CLI contract seam.
+  for (const args of [
+    ['install', '--host', 'bogus'],
+    ['doctor', '--host', 'bogus'],
+  ]) {
+    assert.throws(
+      () => parseCliArgs(args),
+      (err) => err instanceof CliUsageError && err.exitCode === 2 && /Unsupported host/.test(err.message)
+    );
+  }
+
+  // Truly unknown flags, missing/empty values, and unexpected positionals.
+  assert.throws(
+    () => parseCliArgs(['install', '--hosst', 'dsh']),
+    (err) => err instanceof CliUsageError && /Unknown argument "--hosst"/.test(err.message)
+  );
+  for (const args of [
+    ['init', '--cwd'],
+    ['init', '--cwd='],
+    ['doctor', '--profile', '--host'],
+    ['init', 'extra'],
+  ]) {
+    assert.throws(() => parseCliArgs(args), CliUsageError, `Expected CliUsageError for ${args.join(' ')}`);
+  }
+
+  // Real subprocess exit 2 verification.
+  for (const [args, pattern] of [
+    [['init', '--with-fast'], /not supported for command "init"/],
+    [['init', '--host', 'dsh'], /not supported for command "init"/],
+    [['doctor', '--dry-run'], /not supported for command "doctor"/],
+    [['doctor', '--init'], /not supported for command "doctor"/],
+    [['install', '--cwd', '/tmp'], /requires "--init"/],
+  ]) {
+    const res = spawnSync(process.execPath, [path.join(REPO_ROOT, 'cli', 'index.mjs'), ...args], {
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 2, `Expected exit 2 for ${args.join(' ')}, got ${res.status}`);
+    assert.match(res.stderr, pattern);
+    assert.match(res.stderr, /Usage:/);
+  }
+});
+
+test('command-runner enforces positive default timeout, resolves Windows shims, and classifies outcomes', () => {
+  assert.deepEqual(Object.keys(commandRunnerMod).sort(), [
+    'DEFAULT_COMMAND_TIMEOUT_MS',
+    'createCommandRunner',
+    'runCommand',
+  ]);
+  assert.equal(DEFAULT_COMMAND_TIMEOUT_MS, 30_000);
+
+  // Timeout protection: omit / 0 / negative / NaN / Infinity always fall back to 30_000ms.
+  const recordedOpts = [];
+  const spyRunner = createCommandRunner({
+    platform: 'linux',
+    defaultTimeoutMs: 0,
+    spawn: (_cmd, _args, opts) => {
+      recordedOpts.push(opts);
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  for (const timeoutMs of [undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    spyRunner('agy', ['status'], timeoutMs === undefined ? {} : { timeoutMs });
+  }
+  spyRunner('agy', ['plugin', 'install', 'dir'], { timeoutMs: 120_000 });
+  assert.deepEqual(
+    recordedOpts.map((o) => o.timeout),
+    [30_000, 30_000, 30_000, 30_000, 30_000, 120_000]
+  );
+  assert.equal('cwd' in recordedOpts[0], false);
+  assert.equal('env' in recordedOpts[0], false);
+
+  // Direct runCommand also guards invalid timeoutMs and exposes minimal export contract.
+  const directOpts = [];
+  runCommand('node', ['-v'], {
+    timeoutMs: 0,
+    platform: 'linux',
+    spawn: (_cmd, _args, opts) => {
+      directOpts.push(opts);
+      return { status: 0, stdout: 'v22.0.0', stderr: '' };
+    },
+  });
+  assert.equal(directOpts[0].timeout, 30_000);
+  assert.equal(directOpts[0].windowsHide, true);
+
+  // Windows shim resolution vs POSIX.
+  const winCalls = [];
+  const winRunner = createCommandRunner({
+    platform: 'win32',
+    spawn: (cmd, args, opts) => {
+      winCalls.push({ cmd, args, opts });
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  for (const cmd of ['agy', 'dsh', 'npx', 'npm', 'pnpm', 'yarn']) {
+    winRunner(cmd, ['--help']);
+  }
+  winRunner('dsh.cmd', ['status']);
+  winRunner('bun', ['--version']);
+  winRunner('node', ['--version']);
+
+  assert.deepEqual(
+    winCalls.map((c) => [c.cmd, c.opts.shell, c.opts.windowsHide]),
+    [
+      ['agy.cmd', true, true],
+      ['dsh.cmd', true, true],
+      ['npx.cmd', true, true],
+      ['npm.cmd', true, true],
+      ['pnpm.cmd', true, true],
+      ['yarn.cmd', true, true],
+      ['dsh.cmd', true, true],
+      ['bun.exe', false, true],
+      ['node', false, true],
+    ]
+  );
+
+  const posixCalls = [];
+  const posixRunner = createCommandRunner({
+    platform: 'linux',
+    spawn: (cmd, args, opts) => {
+      posixCalls.push({ cmd, args, opts });
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  for (const cmd of ['agy', 'dsh', 'npx']) {
+    posixRunner(cmd, ['--help']);
+  }
+  assert.deepEqual(
+    posixCalls.map((c) => [c.cmd, c.opts.shell, c.opts.windowsHide]),
+    [
+      ['agy', false, true],
+      ['dsh', false, true],
+      ['npx', false, true],
+    ]
+  );
+
+  // Mocked timeout (killed / ETIMEDOUT), signal, and throwing spawn error classifications.
+  const timedOutByKill = runCommand('agy', ['plugin', 'enable'], {
+    timeoutMs: 500,
+    spawn: () => ({ status: null, signal: 'SIGTERM', killed: true, stdout: '', stderr: 'hanging' }),
+  });
+  assert.equal(timedOutByKill.ok, false);
+  assert.equal(timedOutByKill.kind, 'timeout');
+  assert.equal(timedOutByKill.timedOut, true);
+  assert.match(timedOutByKill.summary, /timed out after 500ms.*hanging/);
+
+  const timedOutByCode = runCommand('agy', ['plugin', 'enable'], {
+    timeoutMs: 250,
+    spawn: () => ({
+      status: null,
+      signal: 'SIGTERM',
+      error: Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+      stdout: '',
+      stderr: '',
+    }),
+  });
+  assert.equal(timedOutByCode.ok, false);
+  assert.equal(timedOutByCode.kind, 'timeout');
+  assert.equal(timedOutByCode.timedOut, true);
+  assert.match(timedOutByCode.summary, /timed out after 250ms/);
+
+  const signaled = runCommand('agy', ['plugin', 'install'], {
+    spawn: () => ({ status: null, signal: 'SIGKILL', stdout: '', stderr: 'oom killed' }),
+  });
+  assert.equal(signaled.ok, false);
+  assert.equal(signaled.kind, 'signal');
+  assert.equal(signaled.signal, 'SIGKILL');
+  assert.match(signaled.summary, /terminated by signal SIGKILL.*oom killed/);
+
+  const spawnThrows = runCommand('agy', ['plugin', 'validate'], {
+    spawn: () => {
+      const err = new Error('permission denied');
+      err.code = 'EACCES';
+      throw err;
+    },
+  });
+  assert.equal(spawnThrows.ok, false);
+  assert.equal(spawnThrows.kind, 'spawn-error');
+  assert.match(spawnThrows.summary, /EACCES: permission denied/);
+
+  // Real subprocess classifications (success, non-zero, ENOENT, timeout).
+  const okRes = runCommand(process.execPath, ['-e', "process.stdout.write('ok')"]);
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.kind, 'ok');
+  assert.equal(okRes.status, 0);
+  assert.equal(okRes.stdout, 'ok');
+  assert.equal(okRes.summary, '');
+
+  const nonZeroRes = runCommand(process.execPath, ['-e', "process.stderr.write('boom'); process.exit(3)"]);
+  assert.equal(nonZeroRes.ok, false);
+  assert.equal(nonZeroRes.kind, 'non-zero');
+  assert.equal(nonZeroRes.status, 3);
+  assert.match(nonZeroRes.summary, /exit 3.*boom/);
+
+  const enoentRes = runCommand('definitely-nonexistent-sdd-forge-bin-xyz-99999', []);
+  assert.equal(enoentRes.ok, false);
+  assert.equal(enoentRes.kind, 'enoent');
+  assert.match(enoentRes.summary, /ENOENT/);
+
+  const timeoutRes = runCommand(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { timeoutMs: 100 });
+  assert.equal(timeoutRes.ok, false);
+  assert.equal(timeoutRes.kind, 'timeout');
+  assert.equal(timeoutRes.timedOut, true);
+  assert.equal(timeoutRes.timeoutMs, 100);
+  assert.match(timeoutRes.summary, /timed out after 100ms/);
+});
+
+test('installAntigravityHost rolls back on enable failure/timeout, reports rollback status, cleans temp dirs, and uses unified runner options', () => {
+  const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-enable-rb-'));
+  const existing = path.join(gemHome, 'config', 'plugins', 'sdd-forge');
+  try {
+    fs.mkdirSync(path.join(existing, '.antigravity-plugin'), { recursive: true });
+    fs.writeFileSync(
+      path.join(existing, '.antigravity-plugin', 'plugin.json'),
+      JSON.stringify({ version: '0.7.0' }),
+      'utf8'
+    );
+
+    // 1. Enable non-zero failure restores previous installation from backup and cleans temp/backup dirs.
+    {
+      const calls = [];
+      const seenTempDirs = new Set();
+      let enableCalls = 0;
+      let backupPluginSeen = false;
+      assert.throws(
+        () =>
+          installAntigravityHost(REPO_ROOT, {
+            env: { GEMINI_HOME: gemHome },
+            skipUpstream: true,
+            spawn: (cmd, args, opts) => {
+              calls.push({ cmd, args, opts });
+              for (const arg of args) {
+                if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
+                  seenTempDirs.add(arg);
+                }
+              }
+              if (args[1] === 'install' && args[2].includes('sdd-forge-agy-bak-')) {
+                backupPluginSeen = fs.existsSync(path.join(args[2], '.antigravity-plugin', 'plugin.json'));
+              }
+              if (args[1] === 'enable') {
+                enableCalls += 1;
+                if (enableCalls === 1) {
+                  return { status: 1, stdout: '', stderr: 'permission denied' };
+                }
+              }
+              return { status: 0, stdout: '', stderr: '' };
+            },
+          }),
+        (err) =>
+          /agy plugin enable sdd-forge failed/.test(err.message) &&
+          /previous sdd-forge installation restored/.test(err.message)
+      );
+      assert.equal(backupPluginSeen, true, 'expected backupDir passed to rollback install to contain plugin.json');
+      const enableIdx = calls.findIndex((c) => c.args[1] === 'enable');
+      const afterEnable = calls.slice(enableIdx + 1).map((c) => c.args);
+      assert.equal(afterEnable[0][1], 'uninstall');
+      assert.equal(afterEnable[1][1], 'install');
+      assert.match(afterEnable[1][2], /sdd-forge-agy-bak-/);
+      assert.deepEqual(afterEnable[2], ['plugin', 'enable', 'sdd-forge']);
+      assert.ok(seenTempDirs.size >= 2, 'expected both tmpDir and backupDir to be created');
+      for (const dir of seenTempDirs) {
+        assert.equal(fs.existsSync(dir), false, `expected temp dir cleaned up: ${dir}`);
+      }
+    }
+
+    // 2. Enable timeout (ETIMEDOUT) triggers same rollback and temp dir cleanup.
+    {
+      const seenTempDirs = new Set();
+      let enableCalls = 0;
+      assert.throws(
+        () =>
+          installAntigravityHost(REPO_ROOT, {
+            env: { GEMINI_HOME: gemHome },
+            skipUpstream: true,
+            spawn: (_cmd, args) => {
+              for (const arg of args) {
+                if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
+                  seenTempDirs.add(arg);
+                }
+              }
+              if (args[1] === 'enable') {
+                enableCalls += 1;
+                if (enableCalls === 1) {
+                  return {
+                    status: null,
+                    signal: 'SIGTERM',
+                    error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }),
+                    stdout: '',
+                    stderr: '',
+                  };
+                }
+              }
+              return { status: 0, stdout: '', stderr: '' };
+            },
+          }),
+        (err) =>
+          /agy plugin enable sdd-forge failed.*timed out/.test(err.message) &&
+          /previous sdd-forge installation restored/.test(err.message)
+      );
+      for (const dir of seenTempDirs) {
+        assert.equal(fs.existsSync(dir), false, `expected temp dir cleaned up after timeout: ${dir}`);
+      }
+    }
+
+    // 3. Enable failure where rollback install <backupDir> also fails reports both errors and cleans temp dirs.
+    {
+      const seenTempDirs = new Set();
+      assert.throws(
+        () =>
+          installAntigravityHost(REPO_ROOT, {
+            env: { GEMINI_HOME: gemHome },
+            skipUpstream: true,
+            spawn: (_cmd, args) => {
+              for (const arg of args) {
+                if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
+                  seenTempDirs.add(arg);
+                }
+              }
+              if (args[1] === 'enable') return { status: 1, stdout: '', stderr: 'enable blocked' };
+              if (args[1] === 'install' && args[2].includes('sdd-forge-agy-bak-')) {
+                return { status: 1, stdout: '', stderr: 'restore io error' };
+              }
+              return { status: 0, stdout: '', stderr: '' };
+            },
+          }),
+        (err) =>
+          /agy plugin enable sdd-forge failed/.test(err.message) &&
+          /rollback restore also failed/.test(err.message)
+      );
+      for (const dir of seenTempDirs) {
+        assert.equal(fs.existsSync(dir), false, `expected temp dir cleaned up on rollback failure: ${dir}`);
+      }
+    }
+
+    // 4. Enable failure where rollback re-enable fails reports partial restore and cleans temp dirs.
+    {
+      const seenTempDirs = new Set();
+      assert.throws(
+        () =>
+          installAntigravityHost(REPO_ROOT, {
+            env: { GEMINI_HOME: gemHome },
+            skipUpstream: true,
+            spawn: (_cmd, args) => {
+              for (const arg of args) {
+                if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
+                  seenTempDirs.add(arg);
+                }
+              }
+              if (args[1] === 'enable') return { status: 1, stdout: '', stderr: 'enable denied' };
+              return { status: 0, stdout: '', stderr: '' };
+            },
+          }),
+        (err) =>
+          /agy plugin enable sdd-forge failed/.test(err.message) &&
+          /failed to re-enable/.test(err.message)
+      );
+      for (const dir of seenTempDirs) {
+        assert.equal(fs.existsSync(dir), false, `expected temp dir cleaned up on re-enable failure: ${dir}`);
+      }
+    }
+
+    // 5. Fresh install (no existing plugin / no backup) cleans up incomplete installation on enable failure.
+    {
+      const emptyGemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-fresh-rb-'));
+      const prevHome = process.env.HOME;
+      const prevUserProfile = process.env.USERPROFILE;
+      process.env.HOME = emptyGemHome;
+      process.env.USERPROFILE = emptyGemHome;
+      const calls = [];
+      const seenTempDirs = new Set();
+      try {
+        assert.throws(
+          () =>
+            installAntigravityHost(REPO_ROOT, {
+              env: { GEMINI_HOME: emptyGemHome },
+              skipUpstream: true,
+              spawn: (cmd, args) => {
+                calls.push([cmd, ...args]);
+                for (const arg of args) {
+                  if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
+                    seenTempDirs.add(arg);
+                  }
+                }
+                if (args[1] === 'enable') return { status: 1, stdout: '', stderr: 'enable broken' };
+                return { status: 0, stdout: '', stderr: '' };
+              },
+            }),
+          (err) =>
+            /agy plugin enable sdd-forge failed/.test(err.message) &&
+            /incomplete installation cleaned up/.test(err.message)
+        );
+        const enableIdx = calls.findIndex((c) => c[2] === 'enable');
+        const afterEnable = calls.slice(enableIdx + 1);
+        assert.equal(afterEnable.length, 1);
+        assert.deepEqual(afterEnable[0].slice(1), ['plugin', 'uninstall', 'sdd-forge']);
+        for (const dir of seenTempDirs) {
+          assert.equal(fs.existsSync(dir), false);
+        }
+      } finally {
+        if (prevHome === undefined) delete process.env.HOME;
+        else process.env.HOME = prevHome;
+        if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+        else process.env.USERPROFILE = prevUserProfile;
+        fs.rmSync(emptyGemHome, { recursive: true, force: true });
+      }
+    }
+
+    // 6. Unified runner options (windowsHide + timeouts) applied across validate, install, enable, and withFast.
+    {
+      const calls = [];
+      const res = installAntigravityHost(REPO_ROOT, {
+        env: { GEMINI_HOME: gemHome },
+        skipUpstream: true,
+        withFast: true,
+        spawn: (cmd, args, opts) => {
+          calls.push({ cmd, args, opts });
+          return { status: 0, stdout: '', stderr: '' };
+        },
+      });
+      assert.equal(res.installed, true);
+      const validateCall = calls.find((c) => c.args[1] === 'validate');
+      const installCall = calls.find((c) => c.args[1] === 'install');
+      const enableCall = calls.find((c) => c.args[1] === 'enable');
+      const fastCall = calls.find((c) => c.args.includes('agy-fast'));
+      assert.equal(validateCall.opts.windowsHide, true);
+      assert.equal(validateCall.opts.timeout, 30_000);
+      assert.equal(installCall.opts.windowsHide, true);
+      assert.equal(installCall.opts.timeout, 120_000);
+      assert.equal(enableCall.opts.windowsHide, true);
+      assert.equal(enableCall.opts.timeout, 30_000);
+      assert.equal(fastCall.opts.windowsHide, true);
+      assert.equal(fastCall.opts.timeout, 120_000);
+    }
+  } finally {
+    fs.rmSync(gemHome, { recursive: true, force: true });
+  }
 });
