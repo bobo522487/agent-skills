@@ -359,7 +359,11 @@ test('readWorkingTreeSnapshot, resolveRepoRoot, and computeReviewScope return ex
     const nodeBin = process.execPath.replace(/\\/g, '/').replace(/'/g, "'\\''");
     spawnSync(
       'git',
-      ['config', 'diff.slow.textconv', `'${nodeBin}' -e "setTimeout(() => {}, 800)"`],
+      [
+        'config',
+        'diff.slow.textconv',
+        `cd .. && '${nodeBin}' -e "process.chdir(require('node:os').tmpdir()); setTimeout(() => {}, 600)"`,
+      ],
       { cwd: slowRepo, stdio: 'ignore' }
     );
     fs.writeFileSync(path.join(slowRepo, 'slow.js'), 'const v = 2;\n', 'utf8');
@@ -373,7 +377,7 @@ test('readWorkingTreeSnapshot, resolveRepoRoot, and computeReviewScope return ex
     assert.ok(timeoutSnap.message.length > 0);
   } finally {
     fs.rmSync(nonGitDir, { recursive: true, force: true });
-    fs.rmSync(slowRepo, { recursive: true, force: true });
+    fs.rmSync(slowRepo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
