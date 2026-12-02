@@ -5,11 +5,57 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { realpathSafe } from '../../core/lib/entrypoint.mjs';
-import { atomicInstallDir, copyDir } from '../lib/staging.mjs';
+import { createCommandRunner } from '../lib/command-runner.mjs';
+import { copyDir } from '../lib/staging.mjs';
 
 const BUNDLE_NAME = 'sdd-forge';
+const DSH_COMMAND_TIMEOUT_MS = 120_000;
+
+function safeRemoveDir(dir, rmSync = fs.rmSync) {
+  if (!dir) return;
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup; never mask install or rollback errors.
+  }
+}
+
+function atomicInstallDir(targetDir, populateFn, { renameSync = fs.renameSync, rmSync = fs.rmSync } = {}) {
+  const parentDir = path.dirname(targetDir);
+  const suffix = `${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  const tmpDir = `${targetDir}.staging-${suffix}`;
+  const bakDir = `${targetDir}.bak-${suffix}`;
+
+  fs.mkdirSync(parentDir, { recursive: true });
+  safeRemoveDir(tmpDir, rmSync);
+  safeRemoveDir(bakDir, rmSync);
+
+  let backedUp = false;
+  try {
+    populateFn(tmpDir);
+    if (fs.existsSync(targetDir)) {
+      renameSync(targetDir, bakDir);
+      backedUp = true;
+    }
+    renameSync(tmpDir, targetDir);
+  } catch (err) {
+    if (backedUp && fs.existsSync(bakDir) && !fs.existsSync(targetDir)) {
+      try {
+        renameSync(bakDir, targetDir);
+      } catch (rollbackErr) {
+        err.message = `${err.message} (rollback failed: ${rollbackErr.message}; backup kept at ${bakDir})`;
+        throw err;
+      }
+    }
+    throw err;
+  } finally {
+    safeRemoveDir(tmpDir, rmSync);
+    if (backedUp && fs.existsSync(targetDir)) {
+      safeRemoveDir(bakDir, rmSync);
+    }
+  }
+}
 
 export function resolveDshPluginDir(env = process.env) {
   const base = env.DSH_PLUGINS_DIR || path.join(os.homedir(), '.dsh', 'plugins');
@@ -55,37 +101,45 @@ export function readDshRegistration(profileDir, pluginDir) {
   return { registered, bundles, dependency, installedLink, resolvedBundleDir };
 }
 
-export function installDshHost(repoRoot, { dryRun = false, env = process.env, profile, spawn = spawnSync } = {}) {
+export function installDshHost(
+  repoRoot,
+  { dryRun = false, env = process.env, profile, spawn, renameSync = fs.renameSync, rmSync = fs.rmSync } = {}
+) {
   const targetDir = resolveDshPluginDir(env);
   const resolved = resolveDshProfile(env, { profile });
   if (dryRun) {
     return { host: 'dsh', targetDir, profile: resolved.profile, profileDir: resolved.profileDir, dryRun: true };
   }
 
-  atomicInstallDir(targetDir, (tmpDir) => {
-    copyDir(path.join(repoRoot, 'core'), path.join(tmpDir, 'core'));
-    copyDir(path.join(repoRoot, 'adapters', 'dsh'), path.join(tmpDir, 'adapters', 'dsh'));
-    copyDir(path.join(repoRoot, 'shared'), path.join(tmpDir, 'shared'));
-    copyDir(path.join(repoRoot, 'locale'), path.join(tmpDir, 'locale'));
-    for (const file of ['package.json', 'cordis.patch.yml', 'icon.svg', 'README.md']) {
-      fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
-    }
-  });
+  atomicInstallDir(
+    targetDir,
+    (tmpDir) => {
+      copyDir(path.join(repoRoot, 'core'), path.join(tmpDir, 'core'));
+      copyDir(path.join(repoRoot, 'adapters', 'dsh'), path.join(tmpDir, 'adapters', 'dsh'));
+      copyDir(path.join(repoRoot, 'shared'), path.join(tmpDir, 'shared'));
+      copyDir(path.join(repoRoot, 'locale'), path.join(tmpDir, 'locale'));
+      for (const file of ['package.json', 'cordis.patch.yml', 'icon.svg', 'README.md']) {
+        fs.copyFileSync(path.join(repoRoot, file), path.join(tmpDir, file));
+      }
+    },
+    { renameSync, rmSync }
+  );
 
   // Bare absolute path makes pnpm create a `link:` dependency, so later
   // atomic replacements of the bundle directory are visible immediately.
-  const dshBin = process.platform === 'win32' ? 'dsh.cmd' : 'dsh';
-  const r = spawn(dshBin, ['plugin', '--profile', resolved.profile, 'add', targetDir], {
+  const run = createCommandRunner({ spawn });
+  const r = run('dsh', ['plugin', '--profile', resolved.profile, 'add', targetDir], {
     env,
-    encoding: 'utf8',
-    shell: process.platform === 'win32',
+    timeoutMs: DSH_COMMAND_TIMEOUT_MS,
   });
-  if (r.error) {
-    throw new Error(`dsh CLI 无法执行：${r.error.message}；请确认 dsh 与 pnpm 在 PATH 上。`);
-  }
-  if (r.status !== 0) {
-    const detail = (r.stderr || r.stdout || '').trim();
-    throw new Error(`dsh plugin add 失败（exit ${r.status}）：${detail}`);
+  if (!r.ok) {
+    if (r.kind === 'enoent' || r.kind === 'spawn-error') {
+      throw new Error(`dsh CLI 无法执行：${r.summary}；请确认 dsh 与 pnpm 在 PATH 上。`);
+    }
+    if (r.kind === 'timeout') {
+      throw new Error(`dsh plugin add 超时：${r.summary}`);
+    }
+    throw new Error(`dsh plugin add 失败（${r.summary}）`);
   }
 
   const registration = readDshRegistration(resolved.profileDir, targetDir);

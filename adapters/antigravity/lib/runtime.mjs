@@ -1,10 +1,15 @@
-// Antigravity adapter runtime: fail-open stdin/workspace parsing, host skill paths, and agy-fast detection.
+// Antigravity adapter runtime: fail-open stdin/workspace parsing, plugin paths, agy-fast detection, and file state store.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-function safeHome() {
+function safeHome(env = process.env) {
+  if (!env || typeof env !== 'object') return '';
+  const explicitHome =
+    process.platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
+  if (explicitHome) return explicitHome;
+  if (env !== process.env) return '';
   try {
     return os.homedir();
   } catch {
@@ -40,21 +45,16 @@ export function resolveWorkspace(payload) {
 }
 
 export function getPluginCandidates(pluginName = 'sdd-forge', env = process.env) {
-  const home = safeHome();
+  const home = safeHome(env);
   return [
-    env.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
-    home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
-    home ? path.join(home, '.agents', 'plugins', pluginName) : '',
-  ].filter(Boolean);
-}
-
-export function getSkillCandidateFiles(skillName, env = process.env) {
-  const home = safeHome();
-  return [
-    env.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'skills', skillName, 'SKILL.md') : '',
-    home ? path.join(home, '.agents', 'skills', skillName, 'SKILL.md') : '',
-    home ? path.join(home, '.gemini', 'config', 'skills', skillName, 'SKILL.md') : '',
-  ].filter(Boolean);
+    ...new Set(
+      [
+        env?.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.agents', 'plugins', pluginName) : '',
+      ].filter(Boolean)
+    ),
+  ];
 }
 
 export function hasAgyFast(ws, env = process.env) {
@@ -73,4 +73,51 @@ export function hasAgyFast(ws, env = process.env) {
     }
   }
   return false;
+}
+
+export function createFileStateStore(stateFile) {
+  const stateful = Boolean(stateFile);
+  return {
+    stateful,
+    get() {
+      if (!stateFile) return { count: 0, contentHash: '' };
+      try {
+        const data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+        const count = Number.isInteger(data?.count) && data.count >= 0 ? data.count : 0;
+        const contentHash = typeof data?.contentHash === 'string' ? data.contentHash : '';
+        return { count, contentHash };
+      } catch {
+        return { count: 0, contentHash: '' };
+      }
+    },
+    set(state) {
+      if (!stateFile) return;
+      const dir = path.dirname(stateFile);
+      const nonce = Math.random().toString(36).slice(2, 8);
+      const tmpFile = path.join(dir, `.${path.basename(stateFile)}.${process.pid}.${nonce}.tmp`);
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(
+          tmpFile,
+          JSON.stringify({ count: state.count, contentHash: state.contentHash }),
+          'utf8'
+        );
+        fs.renameSync(tmpFile, stateFile);
+      } catch {
+        try {
+          fs.rmSync(tmpFile, { force: true });
+        } catch {
+          // fail-open
+        }
+      }
+    },
+    clear() {
+      if (!stateFile) return;
+      try {
+        fs.rmSync(stateFile, { force: true });
+      } catch {
+        // fail-open
+      }
+    },
+  };
 }

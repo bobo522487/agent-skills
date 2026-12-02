@@ -3,8 +3,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createFileStateStore, evaluateStopGate } from '../../../core/stop-gate.mjs';
-import { hasAgyFast, readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
+import { evaluateStopGate } from '../../../core/stop-gate.mjs';
+import { createFileStateStore, hasAgyFast, readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
 
 const ALLOW = { decision: 'allow' };
 
@@ -21,6 +21,12 @@ function getStateFile(payload) {
   return '';
 }
 
+function resolveTurnPhase(payload) {
+  if (payload?.stop_hook_active === true) return 'hook-retry';
+  if (payload?.stop_hook_active === false) return 'fresh-turn';
+  return 'unknown';
+}
+
 async function main() {
   const payload = readHookPayload();
   const ws = resolveWorkspace(payload);
@@ -31,8 +37,7 @@ async function main() {
   const res = await evaluateStopGate({
     cwd: ws,
     stateStore,
-    isFreshTurn: payload?.stop_hook_active === false,
-    isHookRetry: payload?.stop_hook_active === true,
+    turnPhase: resolveTurnPhase(payload),
     bypassReason,
   });
 

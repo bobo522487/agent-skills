@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { runGitSync } from './lib/git-status.mjs';
+import { resolveRepoRoot } from './lib/git-status.mjs';
 
 export const TEMPLATE_DOCS = [
   'constitution.md',
@@ -97,12 +97,13 @@ export function formatWorkspaceNotice(index, { reviewScopeScript = '' } = {}) {
   );
 }
 
-export function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
-  const top = runGitSync(cwd, ['rev-parse', '--show-toplevel']);
-  if (top.error || top.status !== 0 || !top.stdout?.trim()) {
-    throw new Error('init 需要在 Git 仓库内运行');
+export async function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
+  const top = await resolveRepoRoot(cwd);
+  if (!top.ok) {
+    const detail = top.reason === 'not-a-git-repo' ? '' : `（${top.reason}: ${top.message}）`;
+    throw new Error(`init 需要在 Git 仓库内运行${detail}`);
   }
-  const repoRoot = top.stdout.trim();
+  const { repoRoot } = top;
   const actions = [];
 
   for (const name of TEMPLATE_DOCS) {

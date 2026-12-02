@@ -77,6 +77,22 @@ export function createBoundedSessionStores(maxEntries = MAX_SESSION_STORES) {
   };
 }
 
+function resolveTurnPhase(event) {
+  if (
+    event?.turnPhase === 'fresh-turn' ||
+    event?.turnPhase === 'hook-retry' ||
+    event?.turnPhase === 'unknown'
+  ) {
+    return event.turnPhase;
+  }
+  const isFresh = event?.isFreshTurn === true;
+  const isRetry = event?.isHookRetry === true;
+  if (isFresh && isRetry) return 'unknown';
+  if (isRetry) return 'hook-retry';
+  if (isFresh) return 'fresh-turn';
+  return 'unknown';
+}
+
 export function apply(ctx, config = {}) {
   const sessionStores = createBoundedSessionStores(config.maxSessionStores || MAX_SESSION_STORES);
   const resolveCwd = (override) => override || config.cwd || getService(ctx, 'cwd') || process.cwd();
@@ -95,7 +111,7 @@ export function apply(ctx, config = {}) {
         cwd,
         stateStore: sessionStores.get(sessionId),
         // Fail-safe: only reset circuit breaker when host explicitly marks a new user turn.
-        isFreshTurn: event.isFreshTurn === true,
+        turnPhase: resolveTurnPhase(event),
         bypassReason: config.bypassGateReason || '',
       });
     });

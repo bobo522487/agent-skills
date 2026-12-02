@@ -7,12 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatWorkspaceNotice, inspectWorkspace } from '../../../core/doc-contract.mjs';
-import {
-  DEFAULT_REPO,
-  readUpdateStatus,
-  refreshUpdateCache,
-  resolveCachePath,
-} from '../../../core/update-check.mjs';
+import { evaluateUpdateNotice, refreshUpdateCache } from '../../../core/update-check.mjs';
 import { readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
@@ -40,12 +35,10 @@ function readCurrentVersion() {
 }
 
 function getUpdateNotice() {
-  if (process.env.SDD_FORGE_NO_UPDATE_CHECK === '1') return '';
-  const currentVersion = readCurrentVersion();
-  const cachePath = resolveCachePath();
-  if (!currentVersion || !cachePath) return '';
-
-  const status = readUpdateStatus({ currentVersion, cachePath });
+  const status = evaluateUpdateNotice({
+    currentVersion: readCurrentVersion(),
+    env: process.env,
+  });
   if (status.stale) {
     try {
       const child = spawn(process.execPath, [SELF_PATH, '--refresh-update'], {
@@ -58,11 +51,7 @@ function getUpdateNotice() {
       // fail-open
     }
   }
-
-  if (status.hasUpdate) {
-    return `发现新版本 ${status.latest}（当前 v${currentVersion}），运行 npx github:bobo522487/agent-skills install 升级。`;
-  }
-  return '';
+  return status.notice;
 }
 
 function main() {
@@ -78,14 +67,12 @@ function main() {
 
   const parts = [];
   if (workspaceNotice) parts.push(workspaceNotice);
-  if (updateNotice) parts.push(`[SDD Forge] ${updateNotice}`);
+  if (updateNotice) parts.push(updateNotice);
   return { injectSteps: [{ systemMessage: { systemMessage: parts.join('\n') } }] };
 }
 
 if (process.argv.includes('--refresh-update')) {
-  const repo = process.env.SDD_FORGE_REPO || DEFAULT_REPO;
-  const cachePath = resolveCachePath();
-  refreshUpdateCache({ repo, cachePath }).catch(() => {});
+  refreshUpdateCache({ env: process.env }).catch(() => {});
 } else {
   let result = {};
   try {
