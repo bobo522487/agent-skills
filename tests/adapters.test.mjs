@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createFileStateStore } from '../adapters/antigravity/lib/runtime.mjs';
 import { apply, buildReviewPlan, createBoundedSessionStores } from '../adapters/dsh/index.mjs';
 
@@ -283,12 +284,147 @@ test('createBoundedSessionStores caps memory growth via LRU eviction', () => {
   assert.equal(pool.get('s2').get().count, 0);
 });
 
-test('antigravity session-start --refresh-update fails open on unreachable repo', () => {
-  const res = spawnSync(process.execPath, [path.join(REPO_ROOT, 'adapters/antigravity/hooks/session-start.mjs'), '--refresh-update'], {
-    encoding: 'utf8',
-    env: { ...process.env, SDD_FORGE_REPO: 'invalid/nonexistent-repo-xyz' },
+function runRefreshAsync(preloadUrl, env) {
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      ['--import', preloadUrl, path.join(REPO_ROOT, 'adapters/antigravity/hooks/session-start.mjs'), '--refresh-update'],
+      { encoding: 'utf8', env: { ...process.env, ...env } },
+      (error, stdout, stderr) => {
+        const code = typeof error?.code === 'number' ? error.code : error ? 1 : 0;
+        resolve({ code, stdout, stderr });
+      }
+    );
   });
-  assert.equal(res.status, 0);
+}
+
+test('antigravity session-start injects formatted update notice from temp cache and respects disable switch', () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-notice-'));
+  const cacheFile = path.join(ws, 'update-cache.json');
+  try {
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: Date.now(), latest: 'v9.9.9' }), 'utf8');
+    const res = runHook(
+      'adapters/antigravity/hooks/session-start.mjs',
+      { workspacePaths: [ws] },
+      { SDD_FORGE_NO_UPDATE_CHECK: '', SDD_FORGE_UPDATE_CACHE: cacheFile }
+    );
+    assert.equal(res.status, 0);
+    const out = JSON.parse(res.stdout);
+    assert.match(
+      out.injectSteps[0].systemMessage.systemMessage,
+      /\[SDD Forge\] 发现新版本 v9\.9\.9（当前 v\d+\.\d+\.\d+），运行 npx github:bobo522487\/agent-skills install 升级。/
+    );
+
+    const customRes = runHook(
+      'adapters/antigravity/hooks/session-start.mjs',
+      { workspacePaths: [ws] },
+      { SDD_FORGE_NO_UPDATE_CHECK: '', SDD_FORGE_UPDATE_CACHE: cacheFile, SDD_FORGE_REPO: 'acme/skills' }
+    );
+    assert.equal(customRes.status, 0);
+    assert.ok(
+      JSON.parse(customRes.stdout).injectSteps[0].systemMessage.systemMessage.includes(
+        'npx github:acme/skills install'
+      )
+    );
+
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: Date.now(), latest: 'v9.9.9-rc.1' }), 'utf8');
+    const preRes = runHook(
+      'adapters/antigravity/hooks/session-start.mjs',
+      { workspacePaths: [ws] },
+      { SDD_FORGE_NO_UPDATE_CHECK: '', SDD_FORGE_UPDATE_CACHE: cacheFile }
+    );
+    assert.equal(preRes.status, 0);
+    assert.deepEqual(JSON.parse(preRes.stdout), {});
+
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: Date.now(), latest: 'v9.9.9' }), 'utf8');
+    const disabledRes = runHook(
+      'adapters/antigravity/hooks/session-start.mjs',
+      { workspacePaths: [ws] },
+      { SDD_FORGE_NO_UPDATE_CHECK: '1', SDD_FORGE_UPDATE_CACHE: cacheFile }
+    );
+    assert.equal(disabledRes.status, 0);
+    assert.deepEqual(JSON.parse(disabledRes.stdout), {});
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test('antigravity session-start --refresh-update updates cache via local loopback server and fails open on errors', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-refresh-'));
+  const cacheDir = path.join(tmpDir, 'cache-dir');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const cacheFile = path.join(cacheDir, 'update-cache.json');
+  const requests = [];
+
+  const server = http.createServer((req, res) => {
+    requests.push({ url: req.url, headers: req.headers });
+    if (req.url === '/repos/test-owner/test-repo/releases/latest') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ tag_name: 'v9.8.7' }));
+      return;
+    }
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ message: 'Not Found' }));
+  });
+
+  try {
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const preloadPath = path.join(tmpDir, 'redirect-fetch.mjs');
+    fs.writeFileSync(
+      preloadPath,
+      [
+        'const origFetch = globalThis.fetch;',
+        'globalThis.fetch = (url, init) => {',
+        '  const parsed = new URL(String(url));',
+        `  const redirected = new URL(parsed.pathname + parsed.search, 'http://127.0.0.1:${port}');`,
+        '  return origFetch(redirected, init);',
+        '};',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    const preloadUrl = pathToFileURL(preloadPath).href;
+
+    // 1. 200 OK updates cache atomically with expected GitHub headers
+    const okRes = await runRefreshAsync(preloadUrl, {
+      SDD_FORGE_NO_UPDATE_CHECK: '',
+      SDD_FORGE_UPDATE_CACHE: cacheFile,
+      SDD_FORGE_REPO: 'test-owner/test-repo',
+    });
+    assert.equal(okRes.code, 0, okRes.stderr);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].url, '/repos/test-owner/test-repo/releases/latest');
+    assert.equal(requests[0].headers.accept, 'application/vnd.github+json');
+    assert.equal(requests[0].headers['user-agent'], 'sdd-forge-update-checker');
+
+    const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    assert.equal(Number.isFinite(cached.checkedAt), true);
+    assert.equal(cached.latest, 'v9.8.7');
+    assert.deepEqual(fs.readdirSync(cacheDir), ['update-cache.json']);
+
+    // 2. 404 fail-open preserves existing cache
+    const failRes = await runRefreshAsync(preloadUrl, {
+      SDD_FORGE_NO_UPDATE_CHECK: '',
+      SDD_FORGE_UPDATE_CACHE: cacheFile,
+      SDD_FORGE_REPO: 'test-owner/missing-repo',
+    });
+    assert.equal(failRes.code, 0, failRes.stderr);
+    assert.equal(requests.length, 2);
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).latest, 'v9.8.7');
+
+    // 3. SDD_FORGE_NO_UPDATE_CHECK=1 skips network request entirely
+    const disabledRes = await runRefreshAsync(preloadUrl, {
+      SDD_FORGE_NO_UPDATE_CHECK: '1',
+      SDD_FORGE_UPDATE_CACHE: cacheFile,
+      SDD_FORGE_REPO: 'test-owner/test-repo',
+    });
+    assert.equal(disabledRes.code, 0, disabledRes.stderr);
+    assert.equal(requests.length, 2);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('DSH Cordis adapter obeys strict Cordis inject/get service proxy guard', async () => {

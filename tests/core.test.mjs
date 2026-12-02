@@ -19,7 +19,13 @@ import {
 import { CORE_DOCS, TEMPLATE_DOCS, inspectWorkspace, scaffoldDocs } from '../core/doc-contract.mjs';
 import * as reviewScopeMod from '../core/review-scope.mjs';
 import { computeReviewScope, matchHighRisk, parseScopeArgs } from '../core/review-scope.mjs';
-import { clearUpdateCache, resolveCachePath } from '../core/update-check.mjs';
+import * as updateCheckMod from '../core/update-check.mjs';
+import {
+  clearUpdateCache,
+  evaluateUpdateNotice,
+  refreshUpdateCache,
+  resolveCachePath,
+} from '../core/update-check.mjs';
 import * as stopGateMod from '../core/stop-gate.mjs';
 import { createMemoryStateStore, evaluateStopGate } from '../core/stop-gate.mjs';
 
@@ -58,6 +64,12 @@ test('module export surfaces stay minimal and isEffectiveCodeChange filters lock
   assert.deepEqual(Object.keys(stopGateMod).sort(), [
     'createMemoryStateStore',
     'evaluateStopGate',
+  ]);
+  assert.deepEqual(Object.keys(updateCheckMod).sort(), [
+    'clearUpdateCache',
+    'evaluateUpdateNotice',
+    'refreshUpdateCache',
+    'resolveCachePath',
   ]);
 
   assert.equal(isEffectiveCodeChange('package-lock.json'), false);
@@ -674,14 +686,309 @@ test('evaluateStopGate real subprocess smoke test executes lint:boundaries end-t
   }
 });
 
-test('resolveCachePath honors SDD_FORGE_UPDATE_CACHE and clearUpdateCache removes file', () => {
+test('evaluateUpdateNotice consolidates env config, 24h staleness, notice formatting, and SemVer prerelease policy', () => {
+  const coreSrc = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'update-check.mjs'),
+    'utf8'
+  );
+  assert.equal(coreSrc.includes('process.env'), false);
+
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-cache-'));
   try {
-    const target = path.join(dir, 'cache.json');
-    assert.equal(resolveCachePath({ SDD_FORGE_UPDATE_CACHE: target }), target);
-    fs.writeFileSync(target, '{}', 'utf8');
-    clearUpdateCache(target);
-    assert.equal(fs.existsSync(target), false);
+    const cacheFile = path.join(dir, 'cache.json');
+    assert.equal(resolveCachePath({ SDD_FORGE_UPDATE_CACHE: cacheFile }), cacheFile);
+    assert.ok(resolveCachePath({}).endsWith(path.join('.sdd-forge', 'update-cache.json')));
+
+    const baseNow = 1_700_000_000_000;
+
+    // 1. Cache miss -> stale: true, no notice
+    assert.deepEqual(
+      evaluateUpdateNotice({
+        currentVersion: '0.8.0',
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+        now: baseNow,
+      }),
+      { disabled: false, stale: true, hasUpdate: false, latest: '', notice: '' }
+    );
+
+    // 2. Fresh cache hit with newer stable version
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: 'v0.9.0' }), 'utf8');
+    assert.deepEqual(
+      evaluateUpdateNotice({
+        currentVersion: '0.8.0',
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+        now: baseNow + 23 * 60 * 60 * 1000,
+      }),
+      {
+        disabled: false,
+        stale: false,
+        hasUpdate: true,
+        latest: 'v0.9.0',
+        notice: '[SDD Forge] 发现新版本 v0.9.0（当前 v0.8.0），运行 npx github:bobo522487/agent-skills install 升级。',
+      }
+    );
+
+    // 3. Custom SDD_FORGE_REPO propagates into formatted notice
+    const customRepoRes = evaluateUpdateNotice({
+      currentVersion: '0.8.0',
+      env: { SDD_FORGE_UPDATE_CACHE: cacheFile, SDD_FORGE_REPO: 'acme/custom-skills' },
+      now: baseNow,
+    });
+    assert.equal(customRepoRes.hasUpdate, true);
+    assert.ok(customRepoRes.notice.includes('npx github:acme/custom-skills install'));
+
+    // 4. Expired cache (> 24h) -> stale: true while still formatting available update
+    const expiredRes = evaluateUpdateNotice({
+      currentVersion: '0.8.0',
+      env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+      now: baseNow + 24 * 60 * 60 * 1000 + 1,
+    });
+    assert.equal(expiredRes.stale, true);
+    assert.equal(expiredRes.hasUpdate, true);
+    assert.ok(expiredRes.notice.includes('发现新版本 v0.9.0'));
+
+    // 5. Numeric SemVer comparison
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: 'v0.10.0' }), 'utf8');
+    assert.equal(
+      evaluateUpdateNotice({ currentVersion: '0.9.0', env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, now: baseNow }).hasUpdate,
+      true
+    );
+
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: 'v0.8.0' }), 'utf8');
+    assert.deepEqual(
+      evaluateUpdateNotice({ currentVersion: '0.8.0', env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, now: baseNow }),
+      { disabled: false, stale: false, hasUpdate: false, latest: 'v0.8.0', notice: '' }
+    );
+
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: 'v0.7.9' }), 'utf8');
+    assert.deepEqual(
+      evaluateUpdateNotice({ currentVersion: '0.8.0', env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, now: baseNow }),
+      { disabled: false, stale: false, hasUpdate: false, latest: 'v0.7.9', notice: '' }
+    );
+
+    // 6. SemVer prerelease policy (FR-002)
+    for (const [latest, current] of [
+      ['v0.9.0-rc.1', '0.8.0'],
+      ['1.0.0-alpha.1', '0.8.0'],
+      ['v0.9.0-rc.2', '0.9.0-rc.1'],
+    ]) {
+      fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest }), 'utf8');
+      const res = evaluateUpdateNotice({
+        currentVersion: current,
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+        now: baseNow,
+      });
+      assert.equal(res.hasUpdate, false, `expected ${latest} vs ${current} not to notify`);
+      assert.equal(res.notice, '');
+    }
+
+    for (const latest of ['0.9.0', 'v0.9.0']) {
+      fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest }), 'utf8');
+      const res = evaluateUpdateNotice({
+        currentVersion: '0.9.0-rc.1',
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+        now: baseNow,
+      });
+      assert.equal(res.hasUpdate, true, `expected ${latest} vs 0.9.0-rc.1 to notify`);
+      assert.ok(res.notice.includes('发现新版本'));
+      assert.ok(res.notice.includes('当前 v0.9.0-rc.1'));
+    }
+
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: 'v0.8.9' }), 'utf8');
+    const olderStableRes = evaluateUpdateNotice({
+      currentVersion: '0.9.0-rc.1',
+      env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+      now: baseNow,
+    });
+    assert.equal(olderStableRes.hasUpdate, false);
+    assert.equal(olderStableRes.notice, '');
+
+    // 7. Malformed / empty versions safely return hasUpdate: false
+    for (const badLatest of ['0.9.0.1', '0.9.0-', 'invalid', '']) {
+      fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: badLatest }), 'utf8');
+      const res = evaluateUpdateNotice({
+        currentVersion: '0.8.0',
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+        now: baseNow,
+      });
+      assert.equal(res.hasUpdate, false);
+      assert.equal(res.notice, '');
+    }
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: 'v0.9.0' }), 'utf8');
+    for (const badCurrent of ['', 'not-semver']) {
+      const res = evaluateUpdateNotice({
+        currentVersion: badCurrent,
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+        now: baseNow,
+      });
+      assert.equal(res.hasUpdate, false);
+      assert.equal(res.notice, '');
+    }
+
+    // 8. Corrupt JSON & non-finite checkedAt mark cache stale
+    fs.writeFileSync(cacheFile, '{broken', 'utf8');
+    assert.equal(
+      evaluateUpdateNotice({ currentVersion: '0.8.0', env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, now: baseNow }).stale,
+      true
+    );
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: null, latest: 'v0.9.0' }), 'utf8');
+    assert.equal(
+      evaluateUpdateNotice({ currentVersion: '0.8.0', env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, now: baseNow }).stale,
+      true
+    );
+
+    // 9. Disable switch skips update evaluation
+    fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: baseNow, latest: 'v0.9.0' }), 'utf8');
+    assert.deepEqual(
+      evaluateUpdateNotice({
+        currentVersion: '0.8.0',
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile, SDD_FORGE_NO_UPDATE_CHECK: '1' },
+        now: baseNow,
+      }),
+      { disabled: true, stale: false, hasUpdate: false, latest: '', notice: '' }
+    );
+
+    // 10. clearUpdateCache backward compatibility & idempotency
+    clearUpdateCache(cacheFile);
+    assert.equal(fs.existsSync(cacheFile), false);
+    clearUpdateCache(cacheFile);
+    assert.equal(fs.existsSync(cacheFile), false);
+
+    fs.writeFileSync(cacheFile, '{}', 'utf8');
+    clearUpdateCache({ SDD_FORGE_UPDATE_CACHE: cacheFile });
+    assert.equal(fs.existsSync(cacheFile), false);
+
+    fs.writeFileSync(cacheFile, '{}', 'utf8');
+    clearUpdateCache({ cachePath: cacheFile });
+    assert.equal(fs.existsSync(cacheFile), false);
+
+    clearUpdateCache('');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('refreshUpdateCache uses injected fetchImpl seam with headers, atomic writes, and fail-open error handling', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-refresh-'));
+  try {
+    const cacheFile = path.join(dir, 'cache.json');
+    let capturedUrl = '';
+    let capturedInit = null;
+    const okFetch = async (url, init) => {
+      capturedUrl = url;
+      capturedInit = init;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ tag_name: 'v0.9.0' }),
+      };
+    };
+
+    const fixedNow = 1_700_000_000_000;
+    const tag = await refreshUpdateCache({
+      env: { SDD_FORGE_UPDATE_CACHE: cacheFile, SDD_FORGE_REPO: 'acme/sdd' },
+      fetchImpl: okFetch,
+      now: fixedNow,
+    });
+    assert.equal(tag, 'v0.9.0');
+    assert.equal(capturedUrl, 'https://api.github.com/repos/acme/sdd/releases/latest');
+    assert.equal(capturedInit.headers.Accept, 'application/vnd.github+json');
+    assert.equal(capturedInit.headers['User-Agent'], 'sdd-forge-update-checker');
+    assert.ok(capturedInit.signal instanceof AbortSignal);
+
+    const prevRaw = fs.readFileSync(cacheFile, 'utf8');
+    assert.deepEqual(JSON.parse(prevRaw), { checkedAt: fixedNow, latest: 'v0.9.0' });
+    assert.deepEqual(fs.readdirSync(dir), ['cache.json']);
+
+    let capturedTimeoutSignal = null;
+    const failureCases = [
+      {
+        name: 'HTTP 404',
+        opts: { env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, fetchImpl: async () => ({ ok: false, status: 404 }) },
+      },
+      {
+        name: 'HTTP 500',
+        opts: { env: { SDD_FORGE_UPDATE_CACHE: cacheFile }, fetchImpl: async () => ({ ok: false, status: 500 }) },
+      },
+      {
+        name: 'network error',
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          fetchImpl: async () => {
+            throw new Error('ECONNRESET');
+          },
+        },
+      },
+      {
+        name: 'timeout',
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          timeoutMs: 25,
+          fetchImpl: (_url, init) => {
+            capturedTimeoutSignal = init.signal;
+            return new Promise(() => {});
+          },
+        },
+      },
+      {
+        name: 'malformed JSON',
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            json: async () => {
+              throw new SyntaxError('bad json');
+            },
+          }),
+        },
+      },
+      {
+        name: 'missing tag_name',
+        opts: {
+          env: { SDD_FORGE_UPDATE_CACHE: cacheFile },
+          fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }),
+        },
+      },
+    ];
+
+    for (const c of failureCases) {
+      const res = await refreshUpdateCache(c.opts);
+      assert.equal(res, null, `expected null for ${c.name}`);
+      assert.equal(fs.readFileSync(cacheFile, 'utf8'), prevRaw, `cache corrupted on ${c.name}`);
+      assert.deepEqual(fs.readdirSync(dir), ['cache.json'], `leftover temp file on ${c.name}`);
+    }
+    assert.equal(capturedTimeoutSignal?.aborted, true);
+
+    let called = false;
+    const guardFetch = async () => {
+      called = true;
+      return { ok: true, status: 200, json: async () => ({ tag_name: 'v1.0.0' }) };
+    };
+    assert.equal(
+      await refreshUpdateCache({
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile, SDD_FORGE_NO_UPDATE_CHECK: '1' },
+        fetchImpl: guardFetch,
+      }),
+      null
+    );
+    assert.equal(called, false);
+
+    assert.equal(
+      await refreshUpdateCache({
+        env: { SDD_FORGE_UPDATE_CACHE: cacheFile, SDD_FORGE_REPO: '../evil' },
+        fetchImpl: guardFetch,
+      }),
+      null
+    );
+    assert.equal(called, false);
+    assert.equal(fs.readFileSync(cacheFile, 'utf8'), prevRaw);
+
+    const dirAsCache = path.join(dir, 'dir-as-cache');
+    fs.mkdirSync(dirAsCache);
+    assert.equal(await refreshUpdateCache({ cachePath: dirAsCache, fetchImpl: okFetch }), null);
+    assert.equal(fs.statSync(dirAsCache).isDirectory(), true);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ['cache.json', 'dir-as-cache']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

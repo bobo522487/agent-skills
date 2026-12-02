@@ -146,7 +146,7 @@ async function main() {
   if (cmd === 'install') {
     const adapters = resolveSelectedHosts(opts.host ?? 'antigravity');
     const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
-    if (!opts.dryRun) clearUpdateCache();
+    if (!opts.dryRun) clearUpdateCache(process.env);
     if (opts.init) {
       results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
     }
