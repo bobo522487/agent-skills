@@ -74,3 +74,50 @@ export function hasAgyFast(ws, env = process.env) {
   }
   return false;
 }
+
+export function createFileStateStore(stateFile) {
+  const stateful = Boolean(stateFile);
+  return {
+    stateful,
+    get() {
+      if (!stateFile) return { count: 0, contentHash: '' };
+      try {
+        const data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+        const count = Number.isInteger(data?.count) && data.count >= 0 ? data.count : 0;
+        const contentHash = typeof data?.contentHash === 'string' ? data.contentHash : '';
+        return { count, contentHash };
+      } catch {
+        return { count: 0, contentHash: '' };
+      }
+    },
+    set(state) {
+      if (!stateFile) return;
+      const dir = path.dirname(stateFile);
+      const nonce = Math.random().toString(36).slice(2, 8);
+      const tmpFile = path.join(dir, `.${path.basename(stateFile)}.${process.pid}.${nonce}.tmp`);
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(
+          tmpFile,
+          JSON.stringify({ count: state.count, contentHash: state.contentHash }),
+          'utf8'
+        );
+        fs.renameSync(tmpFile, stateFile);
+      } catch {
+        try {
+          fs.rmSync(tmpFile, { force: true });
+        } catch {
+          // fail-open
+        }
+      }
+    },
+    clear() {
+      if (!stateFile) return;
+      try {
+        fs.rmSync(stateFile, { force: true });
+      } catch {
+        // fail-open
+      }
+    },
+  };
+}

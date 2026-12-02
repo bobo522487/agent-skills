@@ -1,52 +1,27 @@
 // Host-agnostic async stop boundary gate (single track for both CLI hooks and long-lived hosts like DSH).
-// Zero host-specific path probing; accepts injected stateStore & bypassReason.
+// Zero host-specific path probing; accepts injected stateStore, turnPhase, bypassReason, and commandRunner.
 
 import { execFile } from 'node:child_process';
-import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { readWorkingTreeSnapshot } from './lib/git-status.mjs';
 
 const DEFAULT_MAX_CONTINUES = 2;
+const DEFAULT_COMMAND_TIMEOUT_MS = 15000;
+const DEFAULT_COMMAND_MAX_BUFFER = 10 * 1024 * 1024;
+const VALID_TURN_PHASES = new Set(['fresh-turn', 'hook-retry', 'unknown']);
 
-export function createFileStateStore(stateFile) {
-  return {
-    persistent: Boolean(stateFile),
-    get() {
-      if (!stateFile) return { count: 0, contentHash: '' };
-      try {
-        const data = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-        const count = Number.isInteger(data?.count) && data.count >= 0 ? data.count : 0;
-        const contentHash = typeof data?.contentHash === 'string' ? data.contentHash : '';
-        return { count, contentHash };
-      } catch {
-        return { count: 0, contentHash: '' };
-      }
-    },
-    set(state) {
-      if (!stateFile) return;
-      try {
-        fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-        fs.writeFileSync(stateFile, JSON.stringify(state), 'utf8');
-      } catch {
-        // fail-open
-      }
-    },
-    clear() {
-      if (!stateFile) return;
-      try {
-        fs.rmSync(stateFile, { force: true });
-      } catch {
-        // fail-open
-      }
-    },
-  };
-}
+const STATELESS_STORE = Object.freeze({
+  stateful: false,
+  get: () => ({ count: 0, contentHash: '' }),
+  set: () => {},
+  clear: () => {},
+});
 
 export function createMemoryStateStore() {
   let current = null;
   return {
-    persistent: true,
+    stateful: true,
     get() {
       return current ? { ...current } : { count: 0, contentHash: '' };
     },
@@ -59,23 +34,48 @@ export function createMemoryStateStore() {
   };
 }
 
-export function resolveExecBin(bin, platform = process.platform) {
+function normalizeTurnPhase(turnPhase) {
+  return VALID_TURN_PHASES.has(turnPhase) ? turnPhase : 'unknown';
+}
+
+function resolveStateStore(stateStore) {
+  if (stateStore == null) return STATELESS_STORE;
+  return stateStore;
+}
+
+function resolveMaxContinues(maxContinues) {
+  return Number.isInteger(maxContinues) && maxContinues > 0 ? maxContinues : DEFAULT_MAX_CONTINUES;
+}
+
+function resolveExecBin(bin, platform = process.platform) {
   if (platform !== 'win32') return bin;
   if (bin === 'bun') return 'bun.exe';
   if (bin === 'npm' || bin === 'pnpm' || bin === 'yarn') return `${bin}.cmd`;
   return bin;
 }
 
-export function detectRunner(ws, pkg) {
+async function fileExists(targetPath) {
+  try {
+    await fsp.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function detectRunner(ws, pkg) {
   const pmField = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
   let runner = '';
   if (['pnpm', 'yarn', 'bun', 'npm'].includes(pmField)) {
     runner = pmField;
-  } else if (fs.existsSync(path.join(ws, 'pnpm-lock.yaml'))) {
+  } else if (await fileExists(path.join(ws, 'pnpm-lock.yaml'))) {
     runner = 'pnpm';
-  } else if (fs.existsSync(path.join(ws, 'yarn.lock'))) {
+  } else if (await fileExists(path.join(ws, 'yarn.lock'))) {
     runner = 'yarn';
-  } else if (fs.existsSync(path.join(ws, 'bun.lock')) || fs.existsSync(path.join(ws, 'bun.lockb'))) {
+  } else if (
+    (await fileExists(path.join(ws, 'bun.lock'))) ||
+    (await fileExists(path.join(ws, 'bun.lockb')))
+  ) {
     runner = 'bun';
   } else {
     runner = 'npm';
@@ -107,7 +107,7 @@ async function readBoundaryPackage(cwd) {
   return { ok: true, pkg };
 }
 
-function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, isFreshTurn, maxContinues }) {
+function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, turnPhase, maxContinues }) {
   if (!hasCodeChanges) {
     stateStore.clear();
     return { done: true, result: { decision: 'allow', reason: 'no-code-changes' } };
@@ -118,7 +118,7 @@ function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, isFreshT
 
   if (effectiveCount >= maxContinues) {
     const isFreshUserTurnWithEdits =
-      isFreshTurn && Boolean(contentHash) && contentHash !== prevState.contentHash;
+      turnPhase === 'fresh-turn' && Boolean(contentHash) && contentHash !== prevState.contentHash;
     if (!isFreshUserTurnWithEdits) {
       if (contentHash && contentHash !== prevState.contentHash) {
         stateStore.set({ count: effectiveCount, contentHash });
@@ -131,13 +131,17 @@ function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, isFreshT
   return { done: false, effectiveCount, contentHash };
 }
 
-function finalizeRunnerResult({ res, bin, stateStore, isHookRetry, effectiveCount, maxContinues, contentHash }) {
+function finalizeRunnerResult({ res, bin, stateStore, turnPhase, effectiveCount, maxContinues, contentHash }) {
   if (res.error) {
+    const errorMessage =
+      typeof res.error === 'string'
+        ? res.error
+        : res.error.code || res.error.message || 'unknown error';
     return {
       decision: 'allow',
       reason: 'runner-error',
       runner: bin,
-      error: res.error.code || res.error.message || 'unknown error',
+      error: errorMessage,
     };
   }
 
@@ -146,7 +150,7 @@ function finalizeRunnerResult({ res, bin, stateStore, isHookRetry, effectiveCoun
     return { decision: 'allow', reason: 'passed', runner: bin, contentHash };
   }
 
-  if (!stateStore.persistent && isHookRetry) {
+  if (!stateStore.stateful && turnPhase === 'hook-retry') {
     return { decision: 'allow', reason: 'stateless-retry-guard', runner: bin, contentHash };
   }
 
@@ -169,19 +173,27 @@ function finalizeRunnerResult({ res, bin, stateStore, isHookRetry, effectiveCoun
   };
 }
 
-function runCommand(execBin, args, cwd) {
+function defaultCommandRunner({ execBin, args, cwd }) {
   return new Promise((resolve) => {
     execFile(
       execBin,
       args,
-      { cwd, encoding: 'utf8', timeout: 15000, windowsHide: true, shell: process.platform === 'win32' },
+      {
+        cwd,
+        encoding: 'utf8',
+        timeout: DEFAULT_COMMAND_TIMEOUT_MS,
+        maxBuffer: DEFAULT_COMMAND_MAX_BUFFER,
+        windowsHide: true,
+        shell: process.platform === 'win32',
+      },
       (error, stdout = '', stderr = '') => {
         if (!error) {
           resolve({ status: 0, stdout, stderr, error: null });
           return;
         }
         const status = typeof error.code === 'number' ? error.code : 1;
-        const execError = typeof error.code === 'string' || error.killed ? error : null;
+        const execError =
+          typeof error.code === 'string' || error.killed || Boolean(error.signal) ? error : null;
         resolve({ status, stdout, stderr, error: execError });
       }
     );
@@ -190,11 +202,11 @@ function runCommand(execBin, args, cwd) {
 
 export async function evaluateStopGate({
   cwd,
-  stateStore = createMemoryStateStore(),
-  isFreshTurn = false,
-  isHookRetry = false,
+  stateStore,
+  turnPhase = 'unknown',
   bypassReason = '',
   maxContinues = DEFAULT_MAX_CONTINUES,
+  commandRunner = defaultCommandRunner,
 } = {}) {
   if (!cwd) return { decision: 'allow', reason: 'no-workspace' };
   if (bypassReason) {
@@ -207,22 +219,41 @@ export async function evaluateStopGate({
     return { decision: 'allow', reason: pkgCheck.reason };
   }
 
+  const effectiveStore = resolveStateStore(stateStore);
+  const phase = normalizeTurnPhase(turnPhase);
+  const effectiveMaxContinues = resolveMaxContinues(maxContinues);
+
   const snap = await readWorkingTreeSnapshot(cwd, { includeFingerprint: true, timeoutMs: 3000 });
   const hasCodeChanges = snap.ok ? snap.hasEffectiveCodeChanges : true;
   const contentHash = snap.ok ? snap.contentHash : '';
-  const gate = evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, isFreshTurn, maxContinues });
+  const gate = evaluateCounterGate({
+    hasCodeChanges,
+    contentHash,
+    stateStore: effectiveStore,
+    turnPhase: phase,
+    maxContinues: effectiveMaxContinues,
+  });
   if (gate.done) return gate.result;
 
-  const { bin, args } = detectRunner(cwd, pkgCheck.pkg);
-  const res = await runCommand(resolveExecBin(bin), args, cwd);
+  const { bin, args } = await detectRunner(cwd, pkgCheck.pkg);
+  const execBin = resolveExecBin(bin);
+  let res;
+  try {
+    res = await commandRunner({ bin, execBin, args, cwd });
+  } catch (error) {
+    res = { status: 1, stdout: '', stderr: '', error };
+  }
+  if (!res || typeof res !== 'object') {
+    res = { status: 1, stdout: '', stderr: '', error: new Error('commandRunner returned empty result') };
+  }
 
   return finalizeRunnerResult({
     res,
     bin,
-    stateStore,
-    isHookRetry,
+    stateStore: effectiveStore,
+    turnPhase: phase,
     effectiveCount: gate.effectiveCount,
-    maxContinues,
+    maxContinues: effectiveMaxContinues,
     contentHash: gate.contentHash,
   });
 }

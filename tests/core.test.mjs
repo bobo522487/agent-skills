@@ -21,12 +21,7 @@ import * as reviewScopeMod from '../core/review-scope.mjs';
 import { computeReviewScope, matchHighRisk, parseScopeArgs } from '../core/review-scope.mjs';
 import { clearUpdateCache, resolveCachePath } from '../core/update-check.mjs';
 import * as stopGateMod from '../core/stop-gate.mjs';
-import {
-  createMemoryStateStore,
-  detectRunner,
-  evaluateStopGate,
-  resolveExecBin,
-} from '../core/stop-gate.mjs';
+import { createMemoryStateStore, evaluateStopGate } from '../core/stop-gate.mjs';
 
 function makeTempGitRepo({ withCommit = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-core-test-'));
@@ -60,7 +55,10 @@ test('module export surfaces stay minimal and isEffectiveCodeChange filters lock
   assert.equal('isIgnoredFile' in reviewScopeMod, false);
   assert.equal('parseNumstatZ' in reviewScopeMod, false);
   assert.equal('splitGitDiffByFile' in reviewScopeMod, false);
-  assert.equal('inspectWorkspaceChanges' in stopGateMod, false);
+  assert.deepEqual(Object.keys(stopGateMod).sort(), [
+    'createMemoryStateStore',
+    'evaluateStopGate',
+  ]);
 
   assert.equal(isEffectiveCodeChange('package-lock.json'), false);
   assert.equal(isEffectiveCodeChange('pnpm-lock.yaml'), false);
@@ -186,7 +184,11 @@ test('real git mv renames preserve high-risk code renamed to ignored paths acros
     spawnSync('git', ['mv', 'yarn.lock', 'pnpm-lock.yaml'], { cwd: dir, stdio: 'ignore' });
 
     // Even when ONLY auth.ts -> foo.min.js + lockfile rename exist, stop-gate MUST treat it as effective code change
-    const gateRes = await evaluateStopGate({ cwd: dir, stateStore: createMemoryStateStore() });
+    const gateRes = await evaluateStopGate({
+      cwd: dir,
+      stateStore: createMemoryStateStore(),
+      commandRunner: async () => ({ status: 1, stdout: '', stderr: 'boundary violation', error: null }),
+    });
     assert.equal(gateRes.decision, 'continue');
     assert.equal(gateRes.count, 1);
 
@@ -384,84 +386,289 @@ test('computeReviewScope ignores lockfiles, scores unique high-risk files, and w
   }
 });
 
-test('evaluateStopGate ignores lockfile-only changes, hashes 1-line edits, and caps at 2 blocks', async () => {
+test('evaluateStopGate covers all 7 state-machine paths, turnPhase transitions, and state clearing via injected commandRunner', async () => {
   const dir = makeTempGitRepo({ withCommit: true });
+  const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-nongit-'));
   try {
+    // Path 0: missing cwd / bypassReason
+    assert.deepEqual(await evaluateStopGate({ cwd: '' }), { decision: 'allow', reason: 'no-workspace' });
+    assert.deepEqual(await evaluateStopGate({ cwd: dir, bypassReason: 'agy-fast' }), {
+      decision: 'allow',
+      bypassed: true,
+      bypassReason: 'agy-fast',
+    });
+
+    // Path 1 & 2: no-package-json -> no-lint-boundaries-script
+    assert.equal((await evaluateStopGate({ cwd: nonGitDir })).reason, 'no-package-json');
+    fs.writeFileSync(path.join(nonGitDir, 'package.json'), JSON.stringify({ name: 'x', scripts: {} }), 'utf8');
+    assert.equal((await evaluateStopGate({ cwd: nonGitDir })).reason, 'no-lint-boundaries-script');
+
+    // Prepare git repo with lint:boundaries script
     fs.writeFileSync(
       path.join(dir, 'package.json'),
-      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'echo stub' } }),
       'utf8'
     );
     spawnSync('git', ['add', 'package.json'], { cwd: dir, stdio: 'ignore' });
     spawnSync('git', ['commit', '-m', 'add pkg'], { cwd: dir, stdio: 'ignore' });
 
-    // 1. Lockfile-only change must NOT trigger lint:boundaries
+    let runCalls = 0;
+    let nextRun = { status: 1, stdout: '', stderr: 'layer violation\n', error: null };
+    const fakeRunner = async (req) => {
+      runCalls += 1;
+      if (typeof nextRun === 'function') return nextRun(req);
+      return nextRun;
+    };
+
+    const store = createMemoryStateStore();
+    assert.equal(store.stateful, true);
+    assert.equal('persistent' in store, false);
+
+    // Path 3: no-code-changes (lockfile-only) clears prior state and never invokes runner
+    store.set({ count: 2, contentHash: 'stale-hash' });
     fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n', 'utf8');
-    const lockRes = await evaluateStopGate({ cwd: dir, stateStore: createMemoryStateStore() });
+    const lockRes = await evaluateStopGate({ cwd: dir, stateStore: store, commandRunner: fakeRunner });
     assert.equal(lockRes.decision, 'allow');
     assert.equal(lockRes.reason, 'no-code-changes');
-
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
+    assert.equal(runCalls, 0);
     fs.rmSync(path.join(dir, 'pnpm-lock.yaml'));
-    // 2. Failing lint:boundaries blocks at most 2 times even when line count changes
+
+    // Path 5: runner-error fails open without incrementing counter
     fs.writeFileSync(path.join(dir, 'index.js'), 'const a = 1;\n', 'utf8');
-    const store = createMemoryStateStore();
+    const spawnErr = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });
+    nextRun = { status: 1, stdout: '', stderr: '', error: spawnErr };
+    const errRes = await evaluateStopGate({ cwd: dir, stateStore: store, commandRunner: fakeRunner });
+    assert.equal(errRes.decision, 'allow');
+    assert.equal(errRes.reason, 'runner-error');
+    assert.equal(errRes.error, 'ENOENT');
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
 
-    const r1 = await evaluateStopGate({ cwd: dir, stateStore: store, isFreshTurn: false });
-    assert.equal(r1.decision, 'continue');
-    assert.equal(r1.count, 1);
+    // Thrown runner exception also fails open as runner-error
+    nextRun = () => {
+      throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' });
+    };
+    const thrownRes = await evaluateStopGate({ cwd: dir, stateStore: store, commandRunner: fakeRunner });
+    assert.equal(thrownRes.decision, 'allow');
+    assert.equal(thrownRes.reason, 'runner-error');
+    assert.equal(thrownRes.error, 'ETIMEDOUT');
 
-    const h1 = (await readWorkingTreeSnapshot(dir, { includeFingerprint: true })).contentHash;
+    // Path 7a + 4: failed lint increments count; subsequent passed lint clears state
+    nextRun = { status: 1, stdout: '', stderr: 'bad import\n', error: null };
+    const failOnce = await evaluateStopGate({
+      cwd: dir,
+      stateStore: store,
+      turnPhase: 'fresh-turn',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(failOnce.decision, 'continue');
+    assert.equal(failOnce.count, 1);
+    assert.match(failOnce.reason, /bad import/);
+    assert.equal(store.get().count, 1);
+
+    nextRun = { status: 0, stdout: 'ok\n', stderr: '', error: null };
+    const passRes = await evaluateStopGate({
+      cwd: dir,
+      stateStore: store,
+      turnPhase: 'hook-retry',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(passRes.decision, 'allow');
+    assert.equal(passRes.reason, 'passed');
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
+
+    // Path 7a -> 7b: 2 consecutive blocks cap at max-continues-reached; unknown & hook-retry do NOT reset
+    nextRun = { status: 1, stdout: '', stderr: 'still broken\n', error: null };
+    const b1 = await evaluateStopGate({ cwd: dir, stateStore: store, turnPhase: 'unknown', commandRunner: fakeRunner });
+    assert.equal(b1.decision, 'continue');
+    assert.equal(b1.count, 1);
+
     fs.writeFileSync(path.join(dir, 'index.js'), 'const a = 2;\nconst b = 3;\n', 'utf8');
-    const h2 = (await readWorkingTreeSnapshot(dir, { includeFingerprint: true })).contentHash;
-    assert.notEqual(h1, h2);
+    const b2 = await evaluateStopGate({ cwd: dir, stateStore: store, turnPhase: 'hook-retry', commandRunner: fakeRunner });
+    assert.equal(b2.decision, 'continue');
+    assert.equal(b2.count, 2);
+    assert.notEqual(b1.contentHash, b2.contentHash);
 
-    const r2 = await evaluateStopGate({ cwd: dir, stateStore: store, isFreshTurn: false });
-    assert.equal(r2.decision, 'continue');
-    assert.equal(r2.count, 2);
-    assert.notEqual(r1.contentHash, r2.contentHash);
+    // Same hash or new edits under 'hook-retry' / 'unknown' stay capped
+    fs.writeFileSync(path.join(dir, 'index.js'), 'const a = 3;\n', 'utf8');
+    const cappedRetry = await evaluateStopGate({
+      cwd: dir,
+      stateStore: store,
+      turnPhase: 'hook-retry',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(cappedRetry.decision, 'allow');
+    assert.equal(cappedRetry.reason, 'max-continues-reached');
 
-    const r3 = await evaluateStopGate({ cwd: dir, stateStore: store, isFreshTurn: false });
-    assert.equal(r3.decision, 'allow');
-    assert.equal(r3.reason, 'max-continues-reached');
+    // Fresh turn with SAME contentHash does NOT reset circuit breaker
+    const cappedSameHash = await evaluateStopGate({
+      cwd: dir,
+      stateStore: store,
+      turnPhase: 'fresh-turn',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(cappedSameHash.decision, 'allow');
+    assert.equal(cappedSameHash.reason, 'max-continues-reached');
+
+    // Fresh turn with NEW edits resets circuit breaker back to count 1
+    fs.writeFileSync(path.join(dir, 'index.js'), 'const a = 4;\n', 'utf8');
+    const resetRes = await evaluateStopGate({
+      cwd: dir,
+      stateStore: store,
+      turnPhase: 'fresh-turn',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(resetRes.decision, 'continue');
+    assert.equal(resetRes.count, 1);
+
+    // Path 6: stateless-retry-guard blocks on fresh-turn/unknown, allows on hook-retry
+    const statelessStore = {
+      stateful: false,
+      get: () => ({ count: 0, contentHash: '' }),
+      set: () => {},
+      clear: () => {},
+    };
+    const slFresh = await evaluateStopGate({
+      cwd: dir,
+      stateStore: statelessStore,
+      turnPhase: 'fresh-turn',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(slFresh.decision, 'continue');
+    assert.equal(slFresh.count, 1);
+
+    const slRetry = await evaluateStopGate({
+      cwd: dir,
+      stateStore: statelessStore,
+      turnPhase: 'hook-retry',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(slRetry.decision, 'allow');
+    assert.equal(slRetry.reason, 'stateless-retry-guard');
+
+    // Omitted stateStore (undefined) has no cross-call persistence -> must trigger stateless-retry-guard on hook-retry
+    const omittedRetry = await evaluateStopGate({
+      cwd: dir,
+      turnPhase: 'hook-retry',
+      commandRunner: fakeRunner,
+    });
+    assert.equal(omittedRetry.decision, 'allow');
+    assert.equal(omittedRetry.reason, 'stateless-retry-guard');
+
+    // Non-positive maxContinues falls back to default (2) instead of producing "1/0"
+    const fallbackCap = await evaluateStopGate({
+      cwd: dir,
+      stateStore: createMemoryStateStore(),
+      turnPhase: 'fresh-turn',
+      maxContinues: 0,
+      commandRunner: fakeRunner,
+    });
+    assert.equal(fallbackCap.decision, 'continue');
+    assert.equal(fallbackCap.maxContinues, 2);
+
+    // Non-git dir fails open (hasCodeChanges: true, contentHash: '') and stays capped at 2 blocks even on fresh-turn
+    fs.writeFileSync(
+      path.join(nonGitDir, 'package.json'),
+      JSON.stringify({ name: 'x', scripts: { 'lint:boundaries': 'echo fail' } }),
+      'utf8'
+    );
+    const ngStore = createMemoryStateStore();
+    const ng1 = await evaluateStopGate({ cwd: nonGitDir, stateStore: ngStore, turnPhase: 'fresh-turn', commandRunner: fakeRunner });
+    const ng2 = await evaluateStopGate({ cwd: nonGitDir, stateStore: ngStore, turnPhase: 'fresh-turn', commandRunner: fakeRunner });
+    const ng3 = await evaluateStopGate({ cwd: nonGitDir, stateStore: ngStore, turnPhase: 'fresh-turn', commandRunner: fakeRunner });
+    assert.equal(ng1.decision, 'continue');
+    assert.equal(ng1.contentHash, '');
+    assert.equal(ng2.decision, 'continue');
+    assert.equal(ng2.count, 2);
+    assert.equal(ng3.decision, 'allow');
+    assert.equal(ng3.reason, 'max-continues-reached');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(nonGitDir, { recursive: true, force: true });
+  }
+});
+
+test('evaluateStopGate selects package manager by packageManager field, lockfiles, and npm fallback', async () => {
+  const dir = makeTempGitRepo({ withCommit: true });
+  try {
+    fs.writeFileSync(path.join(dir, 'index.js'), 'export const v = 1;\n', 'utf8');
+    const seen = [];
+    const spyRunner = async (req) => {
+      seen.push({ bin: req.bin, args: req.args });
+      return { status: 0, stdout: '', stderr: '', error: null };
+    };
+
+    // 1. Default npm fallback
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'echo ok' } }),
+      'utf8'
+    );
+    await evaluateStopGate({ cwd: dir, commandRunner: spyRunner });
+
+    // 2. bun.lock -> bun
+    fs.writeFileSync(path.join(dir, 'bun.lock'), '', 'utf8');
+    await evaluateStopGate({ cwd: dir, commandRunner: spyRunner });
+    fs.rmSync(path.join(dir, 'bun.lock'));
+
+    // 3. yarn.lock -> yarn
+    fs.writeFileSync(path.join(dir, 'yarn.lock'), '', 'utf8');
+    await evaluateStopGate({ cwd: dir, commandRunner: spyRunner });
+
+    // 4. pnpm-lock.yaml takes precedence over yarn.lock
+    fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), '', 'utf8');
+    await evaluateStopGate({ cwd: dir, commandRunner: spyRunner });
+
+    // 5. packageManager field takes precedence over lockfiles
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 't', packageManager: 'yarn@4.0.0', scripts: { 'lint:boundaries': 'echo ok' } }),
+      'utf8'
+    );
+    await evaluateStopGate({ cwd: dir, commandRunner: spyRunner });
+
+    assert.deepEqual(seen, [
+      { bin: 'npm', args: ['run', '-s', 'lint:boundaries'] },
+      { bin: 'bun', args: ['run', '--silent', 'lint:boundaries'] },
+      { bin: 'yarn', args: ['--silent', 'run', 'lint:boundaries'] },
+      { bin: 'pnpm', args: ['run', '--silent', 'lint:boundaries'] },
+      { bin: 'yarn', args: ['--silent', 'run', 'lint:boundaries'] },
+    ]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('evaluateStopGate short-circuits on missing lint:boundaries and fails open on non-git dir when script exists', async () => {
-  const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-nongit-'));
+test('evaluateStopGate real subprocess smoke test executes lint:boundaries end-to-end', async () => {
+  const dir = makeTempGitRepo({ withCommit: true });
   try {
-    assert.equal((await evaluateStopGate({ cwd: nonGitDir })).reason, 'no-package-json');
-    fs.writeFileSync(path.join(nonGitDir, 'package.json'), JSON.stringify({ name: 'x', scripts: {} }), 'utf8');
-    assert.equal((await evaluateStopGate({ cwd: nonGitDir })).reason, 'no-lint-boundaries-script');
-
-    // When lint:boundaries exists in a non-git dir, !snap.ok fails open (treats as hasCodeChanges: true, contentHash: '')
     fs.writeFileSync(
-      path.join(nonGitDir, 'package.json'),
-      JSON.stringify({ name: 'x', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
+      path.join(dir, 'package.json'),
+      JSON.stringify({
+        name: 'smoke',
+        scripts: { 'lint:boundaries': 'node -e "console.error(\'REAL_BOUNDARY_FAIL\'); process.exit(1)"' },
+      }),
       'utf8'
     );
-    const res = await evaluateStopGate({ cwd: nonGitDir, stateStore: createMemoryStateStore() });
-    assert.equal(res.decision, 'continue');
-    assert.equal(res.count, 1);
-    assert.equal(res.contentHash, '');
-  } finally {
-    fs.rmSync(nonGitDir, { recursive: true, force: true });
-  }
-});
+    spawnSync('git', ['add', 'package.json'], { cwd: dir, stdio: 'ignore' });
+    spawnSync('git', ['commit', '-m', 'add smoke pkg'], { cwd: dir, stdio: 'ignore' });
+    fs.writeFileSync(path.join(dir, 'app.js'), 'export const x = 1;\n', 'utf8');
 
-test('detectRunner resolves packageManager field, lockfiles, and Windows exec names', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-runner-'));
-  try {
-    assert.equal(detectRunner(dir, { packageManager: 'pnpm@9.0.0' }).bin, 'pnpm');
-    fs.writeFileSync(path.join(dir, 'yarn.lock'), '', 'utf8');
-    assert.equal(detectRunner(dir, {}).bin, 'yarn');
+    const store = createMemoryStateStore();
+    const failRes = await evaluateStopGate({ cwd: dir, stateStore: store, turnPhase: 'fresh-turn' });
+    assert.equal(failRes.decision, 'continue');
+    assert.equal(failRes.count, 1);
+    assert.match(failRes.reason, /REAL_BOUNDARY_FAIL/);
 
-    assert.equal(resolveExecBin('npm', 'win32'), 'npm.cmd');
-    assert.equal(resolveExecBin('pnpm', 'win32'), 'pnpm.cmd');
-    assert.equal(resolveExecBin('yarn', 'win32'), 'yarn.cmd');
-    assert.equal(resolveExecBin('bun', 'win32'), 'bun.exe');
-    assert.equal(resolveExecBin('npm', 'linux'), 'npm');
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'smoke', scripts: { 'lint:boundaries': 'node -e "process.exit(0)"' } }),
+      'utf8'
+    );
+    const passRes = await evaluateStopGate({ cwd: dir, stateStore: store, turnPhase: 'hook-retry' });
+    assert.equal(passRes.decision, 'allow');
+    assert.equal(passRes.reason, 'passed');
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

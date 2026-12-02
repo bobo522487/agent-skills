@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createFileStateStore } from '../adapters/antigravity/lib/runtime.mjs';
 import { apply, buildReviewPlan, createBoundedSessionStores } from '../adapters/dsh/index.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,6 +55,130 @@ test('antigravity stop-verify bypasses when agy-fast manifest is detected', () =
     assert.deepEqual(JSON.parse(res.stdout), { decision: 'allow' });
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+test('antigravity createFileStateStore handles directory creation, atomic writes, corrupt JSON fail-safe, clearing, and stateless mode', () => {
+  const stateless = createFileStateStore('');
+  assert.equal(stateless.stateful, false);
+  assert.equal('persistent' in stateless, false);
+  assert.deepEqual(stateless.get(), { count: 0, contentHash: '' });
+  stateless.set({ count: 2, contentHash: 'abc' });
+  assert.deepEqual(stateless.get(), { count: 0, contentHash: '' });
+  stateless.clear();
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-store-'));
+  try {
+    const stateFile = path.join(root, 'nested', 'state.json');
+    const store = createFileStateStore(stateFile);
+    assert.equal(store.stateful, true);
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
+
+    store.set({ count: 1, contentHash: 'hash-1' });
+    assert.deepEqual(store.get(), { count: 1, contentHash: 'hash-1' });
+    // Atomic rename leaves no temporary files behind
+    assert.deepEqual(fs.readdirSync(path.dirname(stateFile)), ['state.json']);
+
+    // Corrupt JSON & invalid field types fail safe to zero state
+    fs.writeFileSync(stateFile, '{corrupt-json', 'utf8');
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
+    fs.writeFileSync(stateFile, JSON.stringify({ count: -3, contentHash: 42 }), 'utf8');
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
+
+    store.set({ count: 2, contentHash: 'hash-2' });
+    store.clear();
+    assert.equal(fs.existsSync(stateFile), false);
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('antigravity stop-verify persists count in artifactDirectoryPath, trips breaker after 2 blocks, resets on fresh turn, and guards stateless retries', () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-stop-'));
+  const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-art-'));
+  const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-home-'));
+  const realLocal = path.join(os.homedir(), '.local');
+  if (process.platform !== 'win32' && fs.existsSync(realLocal)) {
+    fs.symlinkSync(realLocal, path.join(fakeHome, '.local'), 'dir');
+  }
+  const isolatedEnv = { HOME: fakeHome, USERPROFILE: fakeHome, GEMINI_HOME: path.join(fakeHome, '.gemini') };
+  const stateFile = path.join(artifactDir, 'sdd-forge-stop-count.json');
+  try {
+    spawnSync('git', ['init'], { cwd: ws, stdio: 'ignore' });
+    spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: ws, stdio: 'ignore' });
+    spawnSync('git', ['config', 'user.name', 'Test'], { cwd: ws, stdio: 'ignore' });
+    fs.writeFileSync(
+      path.join(ws, 'package.json'),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
+      'utf8'
+    );
+    spawnSync('git', ['add', 'package.json'], { cwd: ws, stdio: 'ignore' });
+    spawnSync('git', ['commit', '-m', 'init'], { cwd: ws, stdio: 'ignore' });
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const a = 1;\n', 'utf8');
+
+    // 1. Fresh turn blocks and persists count = 1 with real git contentHash
+    const r1 = runHook(
+      'adapters/antigravity/hooks/stop-verify.mjs',
+      { workspacePaths: [ws], artifactDirectoryPath: artifactDir, stop_hook_active: false },
+      isolatedEnv
+    );
+    assert.equal(r1.status, 0);
+    const out1 = JSON.parse(r1.stdout);
+    assert.equal(out1.decision, 'continue');
+    assert.match(out1.reason, /第 1\/2 次拦截/);
+    const state1 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.equal(state1.count, 1);
+    assert.match(state1.contentHash, /^[0-9a-f]{16}$/);
+
+    // 2. Hook retry with code edit blocks and persists count = 2
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const a = 2;\n', 'utf8');
+    const r2 = runHook(
+      'adapters/antigravity/hooks/stop-verify.mjs',
+      { workspacePaths: [ws], artifactDirectoryPath: artifactDir, stop_hook_active: true },
+      isolatedEnv
+    );
+    assert.equal(r2.status, 0);
+    const out2 = JSON.parse(r2.stdout);
+    assert.equal(out2.decision, 'continue');
+    assert.match(out2.reason, /第 2\/2 次拦截/);
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).count, 2);
+
+    // 3. Third hook retry trips 2-round breaker -> allow
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const a = 3;\n', 'utf8');
+    const r3 = runHook(
+      'adapters/antigravity/hooks/stop-verify.mjs',
+      { workspacePaths: [ws], artifactDirectoryPath: artifactDir, stop_hook_active: true },
+      isolatedEnv
+    );
+    assert.equal(r3.status, 0);
+    assert.deepEqual(JSON.parse(r3.stdout), { decision: 'allow' });
+
+    // 4. Fresh user turn with new code edit resets breaker -> blocks again at count 1
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const a = 4;\n', 'utf8');
+    const r4 = runHook(
+      'adapters/antigravity/hooks/stop-verify.mjs',
+      { workspacePaths: [ws], artifactDirectoryPath: artifactDir, stop_hook_active: false },
+      isolatedEnv
+    );
+    assert.equal(r4.status, 0);
+    const out4 = JSON.parse(r4.stdout);
+    assert.equal(out4.decision, 'continue');
+    assert.match(out4.reason, /第 1\/2 次拦截/);
+    assert.equal(JSON.parse(fs.readFileSync(stateFile, 'utf8')).count, 1);
+
+    // 5. Missing artifactDirectoryPath + stop_hook_active: true triggers stateless-retry-guard -> allow
+    const rStateless = runHook(
+      'adapters/antigravity/hooks/stop-verify.mjs',
+      { workspacePaths: [ws], stop_hook_active: true },
+      isolatedEnv
+    );
+    assert.equal(rStateless.status, 0);
+    assert.deepEqual(JSON.parse(rStateless.stdout), { decision: 'allow' });
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+    fs.rmSync(artifactDir, { recursive: true, force: true });
+    fs.rmSync(fakeHome, { recursive: true, force: true });
   }
 });
 
@@ -109,11 +234,32 @@ test('DSH Cordis adapter injects workspace, runs in-process async turn-stopping,
     assert.equal(stop3.decision, 'allow');
     assert.equal(stop3.reason, 'max-continues-reached');
 
+    // Contradictory flags (isFreshTurn + isHookRetry) must fail safe and NOT reset the breaker.
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 3.5;\n', 'utf8');
+    const stopContradict = await handlers['agent/turn-stopping']({
+      sessionId: 's1',
+      isFreshTurn: true,
+      isHookRetry: true,
+    });
+    assert.equal(stopContradict.decision, 'allow');
+    assert.equal(stopContradict.reason, 'max-continues-reached');
+
     // Explicit isFreshTurn: true with new edits resets the circuit breaker for a new user turn.
     fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 4;\n', 'utf8');
     const stopFresh = await handlers['agent/turn-stopping']({ sessionId: 's1', isFreshTurn: true });
     assert.equal(stopFresh.decision, 'continue');
     assert.equal(stopFresh.count, 1);
+
+    // Direct turnPhase enum: 'hook-retry' reaches count 2, then 'fresh-turn' with new edit resets to 1.
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 5;\n', 'utf8');
+    const stopRetryEnum = await handlers['agent/turn-stopping']({ sessionId: 's1', turnPhase: 'hook-retry' });
+    assert.equal(stopRetryEnum.decision, 'continue');
+    assert.equal(stopRetryEnum.count, 2);
+
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 6;\n', 'utf8');
+    const stopFreshEnum = await handlers['agent/turn-stopping']({ sessionId: 's1', turnPhase: 'fresh-turn' });
+    assert.equal(stopFreshEnum.decision, 'continue');
+    assert.equal(stopFreshEnum.count, 1);
 
     const degraded = await tools.sdd_review_scope.execute({ cwd: ws });
     assert.equal(degraded.readOnlyMode, 'single-session-degraded');
