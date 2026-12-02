@@ -377,7 +377,7 @@ test('readWorkingTreeSnapshot, resolveRepoRoot, and computeReviewScope return ex
     assert.ok(timeoutSnap.message.length > 0);
   } finally {
     fs.rmSync(nonGitDir, { recursive: true, force: true });
-    fs.rmSync(slowRepo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await fs.promises.rm(slowRepo, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
   }
 });
 
