@@ -348,7 +348,8 @@ test('readWorkingTreeSnapshot, resolveRepoRoot, and computeReviewScope return ex
     fs.mkdirSync(nested, { recursive: true });
     const rootOk = await resolveRepoRoot(nested);
     assert.equal(rootOk.ok, true);
-    assert.equal(fs.realpathSync(rootOk.repoRoot), fs.realpathSync(slowRepo));
+    const realpathNative = fs.realpathSync.native || fs.realpathSync;
+    assert.equal(realpathNative(rootOk.repoRoot), realpathNative(slowRepo));
 
     // Deterministic timeout on git diff via slow textconv driver
     fs.writeFileSync(path.join(slowRepo, '.gitattributes'), 'slow.js diff=slow\n', 'utf8');
@@ -1057,6 +1058,24 @@ test('refreshUpdateCache uses injected fetchImpl seam with headers, atomic write
     assert.equal(cancelled404, true);
     assert.equal(cancelled500, true);
     assert.equal(cancelledSync, true);
+
+    // Timeout timer must stay ref'd until settled so hanging fetchImpl settles even as the sole event-loop task.
+    const timeoutCheckUrl = pathToFileURL(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'update-check.mjs')
+    ).href;
+    const timeoutChild = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { refreshUpdateCache } from ${JSON.stringify(timeoutCheckUrl)};
+const r = await refreshUpdateCache({ cachePath: ${JSON.stringify(cacheFile)}, timeoutMs: 25, fetchImpl: () => new Promise(() => {}) });
+process.stdout.write(String(r));`,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(timeoutChild.status, 0, timeoutChild.stderr);
+    assert.equal(timeoutChild.stdout, 'null');
 
     let called = false;
     const guardFetch = async () => {

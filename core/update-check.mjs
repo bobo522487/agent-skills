@@ -67,7 +67,6 @@ async function fetchReleaseJson(fetchImpl, url, headers, timeoutMs) {
       controller.abort();
       reject(new Error('Update check timed out'));
     }, timeoutMs);
-    timer.unref?.();
   });
 
   try {
