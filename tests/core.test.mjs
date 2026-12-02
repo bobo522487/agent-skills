@@ -356,9 +356,10 @@ test('readWorkingTreeSnapshot, resolveRepoRoot, and computeReviewScope return ex
     fs.writeFileSync(path.join(slowRepo, 'slow.js'), 'const v = 1;\n', 'utf8');
     spawnSync('git', ['add', '.gitattributes', 'slow.js'], { cwd: slowRepo, stdio: 'ignore' });
     spawnSync('git', ['commit', '-m', 'add slow diff driver'], { cwd: slowRepo, stdio: 'ignore' });
+    const nodeBin = process.execPath.replace(/\\/g, '/').replace(/'/g, "'\\''");
     spawnSync(
       'git',
-      ['config', 'diff.slow.textconv', `${process.execPath} -e "setTimeout(() => {}, 3000)"`],
+      ['config', 'diff.slow.textconv', `'${nodeBin}' -e "setTimeout(() => {}, 800)"`],
       { cwd: slowRepo, stdio: 'ignore' }
     );
     fs.writeFileSync(path.join(slowRepo, 'slow.js'), 'const v = 2;\n', 'utf8');
