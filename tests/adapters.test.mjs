@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFile, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import * as runtimeMod from '../adapters/antigravity/lib/runtime.mjs';
 import { createFileStateStore } from '../adapters/antigravity/lib/runtime.mjs';
 import { apply, buildReviewPlan, createBoundedSessionStores } from '../adapters/dsh/index.mjs';
 
@@ -57,6 +58,29 @@ test('antigravity stop-verify bypasses when agy-fast manifest is detected', () =
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }
+});
+
+test('antigravity runtime exports stay minimal and exclude CLI-only skill candidate helper', () => {
+  assert.equal('getSkillCandidateFiles' in runtimeMod, false);
+  assert.deepEqual(Object.keys(runtimeMod).sort(), [
+    'createFileStateStore',
+    'getPluginCandidates',
+    'hasAgyFast',
+    'readHookPayload',
+    'resolveWorkspace',
+  ]);
+  assert.deepEqual(runtimeMod.getPluginCandidates('sdd-forge', {}), []);
+  assert.deepEqual(
+    runtimeMod.getPluginCandidates('sdd-forge', {
+      HOME: '/tmp/h',
+      USERPROFILE: '/tmp/h',
+      GEMINI_HOME: path.join('/tmp/h', '.gemini'),
+    }),
+    [
+      path.join('/tmp/h', '.gemini', 'config', 'plugins', 'sdd-forge'),
+      path.join('/tmp/h', '.agents', 'plugins', 'sdd-forge'),
+    ]
+  );
 });
 
 test('antigravity createFileStateStore handles directory creation, atomic writes, corrupt JSON fail-safe, clearing, and stateless mode', () => {

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import * as antigravityRuntimeMod from '../adapters/antigravity/lib/runtime.mjs';
 import { antigravityAdapter, assembleAntigravityBundle, installAntigravityHost } from '../cli/hosts/antigravity.mjs';
 import * as dshMod from '../cli/hosts/dsh.mjs';
 import { dshAdapter, installDshHost } from '../cli/hosts/dsh.mjs';
@@ -12,7 +13,16 @@ import { CliUsageError, parseCliArgs, resolveSelectedHosts, scaffoldWorkspace } 
 import * as commandRunnerMod from '../cli/lib/command-runner.mjs';
 import { DEFAULT_COMMAND_TIMEOUT_MS, createCommandRunner, runCommand } from '../cli/lib/command-runner.mjs';
 import * as stagingMod from '../cli/lib/staging.mjs';
-import { AUTO_INVOKE_SKILLS, patchAndVerifySkills, patchSkillFile } from '../cli/upstream-skills.mjs';
+import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
+import {
+  AUTO_INVOKE_SKILLS,
+  CORE_SKILLS,
+  UPSTREAM_REPO,
+  auditUpstreamSkills,
+  getSkillCandidateFiles,
+  installUpstreamSkills,
+  patchAndVerifySkills,
+} from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,27 +47,147 @@ test('scaffoldWorkspace writes 3 templates to git root from nested subdir and is
   }
 });
 
-test('patchSkillFile & patchAndVerifySkills strip disable-model-invocation and fail loudly if missing', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-cli-patch-'));
-  try {
-    const file = path.join(dir, 'SKILL.md');
-    fs.writeFileSync(
-      file,
-      '---\nname: implement\ndisable-model-invocation: true\n---\n# Impl\n',
-      'utf8'
-    );
-    const res = patchSkillFile(file);
-    assert.equal(res.status, 'patched');
-    const updated = fs.readFileSync(file, 'utf8');
-    assert.equal(hasFrontmatterKey(updated, 'disable-model-invocation'), false);
+test('upstream-skills export surface, candidate resolution, and installUpstreamSkills via command-runner', () => {
+  assert.equal('patchSkillFile' in upstreamSkillsMod, false);
+  assert.deepEqual(Object.keys(upstreamSkillsMod).sort(), [
+    'AUTO_INVOKE_SKILLS',
+    'CORE_SKILLS',
+    'UPSTREAM_REPO',
+    'auditUpstreamSkills',
+    'getSkillCandidateFiles',
+    'installUpstreamSkills',
+    'patchAndVerifySkills',
+    'resolveHostHome',
+  ]);
+  assert.equal(CORE_SKILLS.length, 12);
+  assert.equal(AUTO_INVOKE_SKILLS.length, 6);
 
-    assert.throws(
-      () => patchAndVerifySkills(['missing-skill'], () => [path.join(dir, 'nope', 'SKILL.md')]),
-      /not found/
-    );
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  // Candidate resolution isolates explicit env (including empty {}) without leaking host os.homedir(), and deduplicates paths.
+  assert.deepEqual(getSkillCandidateFiles('', { GEMINI_HOME: '/tmp/gem' }), []);
+  assert.deepEqual(getSkillCandidateFiles('implement', {}), []);
+  assert.deepEqual(getSkillCandidateFiles('implement', { GEMINI_HOME: '/tmp/gem' }), [
+    path.join('/tmp/gem', 'config', 'skills', 'implement', 'SKILL.md'),
+  ]);
+  assert.deepEqual(
+    getSkillCandidateFiles('implement', {
+      HOME: '/tmp/h',
+      USERPROFILE: '/tmp/h',
+      GEMINI_HOME: path.join('/tmp/h', '.gemini'),
+    }),
+    [
+      path.join('/tmp/h', '.gemini', 'config', 'skills', 'implement', 'SKILL.md'),
+      path.join('/tmp/h', '.agents', 'skills', 'implement', 'SKILL.md'),
+    ]
+  );
+
+  // dryRun does not invoke runner and returns expected skill list.
+  let called = false;
+  const dryRes = installUpstreamSkills({
+    dryRun: true,
+    runner: () => {
+      called = true;
+      return { ok: true, summary: '' };
+    },
+  });
+  assert.equal(called, false);
+  assert.deepEqual(dryRes, { expected: CORE_SKILLS, dryRun: true });
+
+  const dryDeep = installUpstreamSkills({ withDeepModules: true, dryRun: true });
+  assert.equal(dryDeep.expected.length, 13);
+  assert.equal(dryDeep.expected.includes('setup-ts-deep-modules'), true);
+
+  // Success path via createCommandRunner passes env, timeout 120_000, stdio inherit, and Windows/POSIX shims.
+  const customEnv = { GEMINI_HOME: '/tmp/custom-gem', PATH: process.env.PATH || '' };
+  const posixCalls = [];
+  const posixRunner = createCommandRunner({
+    platform: 'linux',
+    spawn: (cmd, args, opts) => {
+      posixCalls.push({ cmd, args, opts });
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  const okRes = installUpstreamSkills({
+    targetAgent: 'antigravity',
+    withDeepModules: true,
+    env: customEnv,
+    runner: posixRunner,
+  });
+  assert.equal(okRes.dryRun, false);
+  assert.equal(okRes.expected.length, 13);
+  assert.equal(posixCalls.length, 1);
+  assert.equal(posixCalls[0].cmd, 'npx');
+  assert.equal(posixCalls[0].opts.shell, false);
+  assert.equal(posixCalls[0].opts.windowsHide, true);
+  assert.equal(posixCalls[0].opts.timeout, 120_000);
+  assert.equal(posixCalls[0].opts.stdio, 'inherit');
+  assert.equal(posixCalls[0].opts.env, customEnv);
+  assert.deepEqual(posixCalls[0].args, [
+    '-y',
+    'skills@latest',
+    'add',
+    UPSTREAM_REPO,
+    ...okRes.expected.map((s) => `--skill=${s}`),
+    '-g',
+    '-a',
+    'antigravity',
+    '-y',
+  ]);
+
+  const winCalls = [];
+  const winRunner = createCommandRunner({
+    platform: 'win32',
+    spawn: (cmd, args, opts) => {
+      winCalls.push({ cmd, args, opts });
+      return { status: 0, stdout: '', stderr: '' };
+    },
+  });
+  installUpstreamSkills({ targetAgent: 'dsh', env: customEnv, runner: winRunner });
+  assert.equal(winCalls[0].cmd, 'npx.cmd');
+  assert.equal(winCalls[0].opts.shell, true);
+
+  // Timeout, non-zero exit, and ENOENT errors surface unified runner summary.
+  assert.throws(
+    () =>
+      installUpstreamSkills({
+        runner: createCommandRunner({
+          platform: 'linux',
+          spawn: () => ({
+            status: null,
+            signal: 'SIGTERM',
+            error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }),
+            stdout: '',
+            stderr: '',
+          }),
+        }),
+      }),
+    /Failed to install upstream skills.*timed out/
+  );
+  assert.throws(
+    () =>
+      installUpstreamSkills({
+        runner: createCommandRunner({
+          platform: 'linux',
+          spawn: () => ({ status: 1, stdout: '', stderr: 'registry unavailable' }),
+        }),
+      }),
+    /Failed to install upstream skills.*exit 1.*registry unavailable/
+  );
+  assert.throws(
+    () =>
+      installUpstreamSkills({
+        runner: createCommandRunner({
+          platform: 'linux',
+          spawn: () => ({
+            status: null,
+            signal: null,
+            error: Object.assign(new Error('spawn npx ENOENT'), { code: 'ENOENT' }),
+            stdout: '',
+            stderr: '',
+          }),
+        }),
+      }),
+    /Failed to install upstream skills.*ENOENT/
+  );
 });
 
 test('assembleAntigravityBundle creates self-contained plugin bundle with valid hooks.json', () => {
@@ -170,11 +300,12 @@ test('cli doctor accepts --profile for DSH host', () => {
   }
 });
 
-test('host adapters expose uniform install/doctor interface and detect unpatched skills', () => {
+test('host adapters expose uniform install/doctor interface and detect unpatched or missing skills', () => {
   assert.equal(resolveSelectedHosts('all').length, 2);
   assert.throws(() => resolveSelectedHosts('unknown'), /Unsupported host/);
 
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-doc-'));
+  const emptyGemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-doc-empty-'));
   try {
     fs.mkdirSync(path.join(gemHome, 'config', 'plugins', 'sdd-forge', '.antigravity-plugin'), { recursive: true });
     fs.writeFileSync(path.join(gemHome, 'config', 'plugins', 'sdd-forge', '.antigravity-plugin', 'plugin.json'), '{}', 'utf8');
@@ -190,11 +321,50 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
     assert.equal(agyDoc.skillIssues[0].skill, 'implement');
     assert.equal(agyDoc.skillIssues[0].status, 'unpatched');
 
+    const emptyDoc = antigravityAdapter.doctor({ GEMINI_HOME: emptyGemHome });
+    assert.equal(emptyDoc.pluginInstalled, false);
+    assert.equal(emptyDoc.autoInvokeHealthy, false);
+    assert.deepEqual(
+      emptyDoc.skillIssues,
+      AUTO_INVOKE_SKILLS.map((skill) => ({ skill, status: 'missing' }))
+    );
+
     const dshDoc = dshAdapter.doctor({ DSH_PLUGINS_DIR: gemHome, DSH_HOME: gemHome });
     assert.equal(dshDoc.pluginInstalled, false);
   } finally {
     fs.rmSync(gemHome, { recursive: true, force: true });
+    fs.rmSync(emptyGemHome, { recursive: true, force: true });
   }
+});
+
+test('cli layer has zero imports from adapters/, antigravity host avoids frontmatter direct import, and runtime drops getSkillCandidateFiles', () => {
+  const collectMjsFiles = (dir) => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...collectMjsFiles(full));
+      else if (entry.isFile() && entry.name.endsWith('.mjs')) out.push(full);
+    }
+    return out;
+  };
+
+  const cliFiles = collectMjsFiles(path.join(REPO_ROOT, 'cli'));
+  assert.ok(cliFiles.length > 0);
+  const adapterImportPatterns = [
+    /\b(?:import|export)\b[^;\n]*\bfrom\s*['"][^'"]*adapters\//,
+    /\bimport\s*['"][^'"]*adapters\//,
+    /\bimport\s*\(\s*['"][^'"]*adapters\//,
+  ];
+  for (const file of cliFiles) {
+    const src = fs.readFileSync(file, 'utf8');
+    for (const re of adapterImportPatterns) {
+      assert.equal(re.test(src), false, `${path.relative(REPO_ROOT, file)} must not import from adapters/`);
+    }
+  }
+
+  const agyHostSrc = fs.readFileSync(path.join(REPO_ROOT, 'cli', 'hosts', 'antigravity.mjs'), 'utf8');
+  assert.equal(/core\/lib\/frontmatter\.mjs/.test(agyHostSrc), false);
+  assert.equal('getSkillCandidateFiles' in antigravityRuntimeMod, false);
 });
 
 // Regression: npm/pnpm install `bin` entries as symlinks (node_modules/.bin/<name>),
@@ -357,7 +527,18 @@ test('staging module exposes only copyDir while installDshHost performs private 
   }
 });
 
-test('installAntigravityHost validates before mutating upstream skills, checks enable status, and restores on failure', () => {
+function seedAutoInvokeSkills(gemHome, { unpatched = true } = {}) {
+  for (const skill of AUTO_INVOKE_SKILLS) {
+    const dir = path.join(gemHome, 'config', 'skills', skill);
+    fs.mkdirSync(dir, { recursive: true });
+    const lines = ['---', `name: ${skill}`];
+    if (unpatched) lines.push('disable-model-invocation: true');
+    lines.push('---', `# ${skill}`, '');
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), lines.join('\n'), 'utf8');
+  }
+}
+
+test('installAntigravityHost validates before mutating upstream skills, aborts on upstream failures, checks enable status, and restores on failure', () => {
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-rb-'));
   const existing = path.join(gemHome, 'config', 'plugins', 'sdd-forge');
   try {
@@ -368,28 +549,92 @@ test('installAntigravityHost validates before mutating upstream skills, checks e
       'utf8'
     );
 
-    // 1. Strict validation failure must abort BEFORE touching upstream skills.
-    let upstreamCalled = false;
+    // 1. Strict validation failure must abort BEFORE invoking npx skills@latest or patching existing skills.
+    seedAutoInvokeSkills(gemHome, { unpatched: true });
+    const implementSkillPath = path.join(gemHome, 'config', 'skills', 'implement', 'SKILL.md');
+    const preExistingSkill = fs.readFileSync(implementSkillPath, 'utf8');
+    const validateFailCalls = [];
     assert.throws(
       () =>
         installAntigravityHost(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
-          spawn: () => ({ status: 1, stdout: '', stderr: 'invalid manifest' }),
-          installUpstream: () => {
-            upstreamCalled = true;
-          },
-          patchSkills: () => {
-            upstreamCalled = true;
+          spawn: (cmd, args) => {
+            validateFailCalls.push({ cmd, args });
+            return { status: 1, stdout: '', stderr: 'invalid manifest' };
           },
         }),
       /agy plugin validate --strict failed/
     );
-    assert.equal(upstreamCalled, false);
+    assert.equal(validateFailCalls.length, 1);
+    assert.equal(validateFailCalls[0].args[1], 'validate');
+    assert.equal(fs.readFileSync(implementSkillPath, 'utf8'), preExistingSkill);
 
-    // 2. Install failure after uninstall restores previous plugin from backup.
+    // 2. Upstream install failure (non-zero, timeout, or missing skill) aborts BEFORE plugin uninstall.
+    const upstreamFailCalls = [];
+    assert.throws(
+      () =>
+        installAntigravityHost(REPO_ROOT, {
+          env: { GEMINI_HOME: gemHome },
+          spawn: (cmd, args) => {
+            upstreamFailCalls.push({ cmd, args });
+            if (args.includes('skills@latest')) {
+              return { status: 1, stdout: '', stderr: 'upstream registry down' };
+            }
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        }),
+      /Failed to install upstream skills.*upstream registry down/
+    );
+    assert.equal(upstreamFailCalls.some((c) => c.args[1] === 'uninstall'), false);
+
+    const upstreamTimeoutCalls = [];
+    assert.throws(
+      () =>
+        installAntigravityHost(REPO_ROOT, {
+          env: { GEMINI_HOME: gemHome },
+          spawn: (cmd, args) => {
+            upstreamTimeoutCalls.push({ cmd, args });
+            if (args.includes('skills@latest')) {
+              return {
+                status: null,
+                signal: 'SIGTERM',
+                error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }),
+                stdout: '',
+                stderr: '',
+              };
+            }
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        }),
+      /Failed to install upstream skills.*timed out/
+    );
+    assert.equal(upstreamTimeoutCalls.some((c) => c.args[1] === 'uninstall'), false);
+
+    // Missing expected skill after npx skills@latest returns 0 aborts before uninstalling plugin.
+    fs.rmSync(path.join(gemHome, 'config', 'skills'), { recursive: true, force: true });
+    const missingSkillCalls = [];
+    assert.throws(
+      () =>
+        installAntigravityHost(REPO_ROOT, {
+          env: { GEMINI_HOME: gemHome },
+          spawn: (cmd, args) => {
+            missingSkillCalls.push({ cmd, args });
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        }),
+      /not found/
+    );
+    assert.equal(missingSkillCalls.some((c) => c.args[1] === 'uninstall'), false);
+    assert.equal(fs.existsSync(path.join(existing, '.antigravity-plugin', 'plugin.json')), true);
+
+    // 3. Install failure after uninstall restores previous plugin from backup via unified runner.
     const calls = [];
     const spawnFailInstall = (cmd, args) => {
       calls.push([cmd, ...args]);
+      if (args.includes('skills@latest')) {
+        seedAutoInvokeSkills(gemHome, { unpatched: true });
+        return { status: 0, stdout: '', stderr: '' };
+      }
       if (args[1] === 'install' && !args[2].includes('bak-')) {
         return { status: 1, stdout: '', stderr: 'disk full' };
       }
@@ -401,7 +646,6 @@ test('installAntigravityHost validates before mutating upstream skills, checks e
         installAntigravityHost(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
           spawn: spawnFailInstall,
-          skipUpstream: true,
         }),
       /previous sdd-forge installation restored/
     );
@@ -409,16 +653,19 @@ test('installAntigravityHost validates before mutating upstream skills, checks e
     const restoreCall = calls.find((c) => c[2] === 'install' && c[3].includes('bak-'));
     assert.ok(restoreCall, 'expected rollback install from backup dir');
 
-    // 3. Enable failure must NOT silently report installed: true.
+    // 4. Enable failure must NOT silently report installed: true.
     assert.throws(
       () =>
         installAntigravityHost(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
-          spawn: (_cmd, args) =>
-            args[1] === 'enable'
+          spawn: (_cmd, args) => {
+            if (args.includes('skills@latest')) {
+              seedAutoInvokeSkills(gemHome, { unpatched: true });
+            }
+            return args[1] === 'enable'
               ? { status: 1, stdout: '', stderr: 'permission denied' }
-              : { status: 0, stdout: '', stderr: '' },
-          skipUpstream: true,
+              : { status: 0, stdout: '', stderr: '' };
+          },
         }),
       /agy plugin enable sdd-forge failed/
     );
@@ -427,7 +674,7 @@ test('installAntigravityHost validates before mutating upstream skills, checks e
   }
 });
 
-test('patchAndVerifySkills is transactional and rolls back earlier files on mid-batch failure', () => {
+test('patchAndVerifySkills is transactional across real and virtual fsImpl handles and auditUpstreamSkills diagnoses issues', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-patch-tx-'));
   try {
     const f1 = path.join(dir, 's1', 'SKILL.md');
@@ -442,29 +689,213 @@ test('patchAndVerifySkills is transactional and rolls back earlier files on mid-
     // Case 1: missing third skill aborts in Phase 1 before touching f1/f2.
     assert.throws(
       () =>
-        patchAndVerifySkills(['s1', 's2', 'missing'], (s) => [path.join(dir, s, 'SKILL.md')]),
+        patchAndVerifySkills({
+          skillNames: ['s1', 's2', 'missing'],
+          getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
+        }),
       /not found/
     );
     assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
     assert.equal(fs.readFileSync(f2, 'utf8'), orig2);
 
-    // Case 2: write failure on s2 rolls back s1 to its original content.
+    // Case 2: dryRun reports would-patch without touching disk.
+    const dryPlan = patchAndVerifySkills({
+      skillNames: ['s1', 's2'],
+      getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
+      dryRun: true,
+    });
+    assert.deepEqual(
+      dryPlan.map((r) => r.status),
+      ['would-patch', 'would-patch']
+    );
+    assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
+
+    // Case 3: write failure on s2 rolls back s1 through injected fsImpl.writeFileSync.
     let writeCount = 0;
+    const writeLog = [];
     assert.throws(
       () =>
-        patchAndVerifySkills(['s1', 's2'], (s) => [path.join(dir, s, 'SKILL.md')], {
-          writeFileSync: (p, data, enc) => {
-            writeCount += 1;
-            if (writeCount === 2) throw new Error('EACCES simulated');
-            return fs.writeFileSync(p, data, enc);
+        patchAndVerifySkills({
+          skillNames: ['s1', 's2'],
+          getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
+          fsImpl: {
+            existsSync: fs.existsSync,
+            readFileSync: fs.readFileSync,
+            writeFileSync: (p, data, enc) => {
+              writeCount += 1;
+              writeLog.push(p);
+              if (writeCount === 2) throw new Error('EACCES simulated');
+              return fs.writeFileSync(p, data, enc);
+            },
           },
         }),
       /EACCES simulated/
     );
+    assert.equal(writeLog.length, 3);
+    assert.equal(writeLog[2], f1);
     assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
     assert.equal(fs.readFileSync(f2, 'utf8'), orig2);
+
+    // Case 4: successful patch strips key and second run reports already-clean.
+    const patched = patchAndVerifySkills({
+      skillNames: ['s1', 's2'],
+      getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
+    });
+    assert.deepEqual(
+      patched.map((r) => r.status),
+      ['patched', 'patched']
+    );
+    assert.equal(hasFrontmatterKey(fs.readFileSync(f1, 'utf8'), 'disable-model-invocation'), false);
+    assert.equal(hasFrontmatterKey(fs.readFileSync(f2, 'utf8'), 'disable-model-invocation'), false);
+    const cleanAgain = patchAndVerifySkills({
+      skillNames: ['s1', 's2'],
+      getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
+    });
+    assert.deepEqual(
+      cleanAgain.map((r) => r.status),
+      ['already-clean', 'already-clean']
+    );
+
+    // Case 5: pure virtual in-memory fsImpl on non-existent paths proves zero bare fs.*Sync bypass.
+    const createVirtualFs = (initialFiles, { failOnWriteCount = 0, ignoreWriteFor = new Set() } = {}) => {
+      const files = new Map(Object.entries(initialFiles));
+      const writes = [];
+      let count = 0;
+      return {
+        files,
+        writes,
+        fsImpl: {
+          existsSync: (p) => files.has(p),
+          readFileSync: (p) => {
+            if (!files.has(p)) throw new Error(`ENOENT: ${p}`);
+            return files.get(p);
+          },
+          writeFileSync: (p, data) => {
+            count += 1;
+            writes.push({ p, data });
+            if (failOnWriteCount && count === failOnWriteCount) {
+              throw new Error('virtual write error');
+            }
+            if (!ignoreWriteFor.has(p)) {
+              files.set(p, data);
+            }
+          },
+        },
+      };
+    };
+
+    const vf1 = '/virtual-only/skills/s1/SKILL.md';
+    const vf2 = '/virtual-only/skills/s2/SKILL.md';
+
+    // 5a. Virtual happy path succeeds with zero real filesystem entries.
+    const vOk = createVirtualFs({ [vf1]: orig1, [vf2]: orig2 });
+    const vOkRes = patchAndVerifySkills({
+      skillNames: ['s1', 's2'],
+      getCandidates: (s) => [`/virtual-only/skills/${s}/SKILL.md`],
+      fsImpl: vOk.fsImpl,
+    });
+    assert.deepEqual(
+      vOkRes.map((r) => r.status),
+      ['patched', 'patched']
+    );
+    assert.equal(hasFrontmatterKey(vOk.files.get(vf1), 'disable-model-invocation'), false);
+    assert.equal(hasFrontmatterKey(vOk.files.get(vf2), 'disable-model-invocation'), false);
+
+    // 5b. Virtual write failure on 2nd write rolls back vf1 in virtual map.
+    const vFailWrite = createVirtualFs({ [vf1]: orig1, [vf2]: orig2 }, { failOnWriteCount: 2 });
+    assert.throws(
+      () =>
+        patchAndVerifySkills({
+          skillNames: ['s1', 's2'],
+          getCandidates: (s) => [`/virtual-only/skills/${s}/SKILL.md`],
+          fsImpl: vFailWrite.fsImpl,
+        }),
+      /virtual write error/
+    );
+    assert.equal(vFailWrite.files.get(vf1), orig1);
+    assert.equal(vFailWrite.files.get(vf2), orig2);
+    assert.equal(vFailWrite.writes[2].p, vf1);
+    assert.equal(vFailWrite.writes[2].data, orig1);
+
+    // 5c. Post-write verification failure on vf2 rolls back BOTH vf2 and vf1 in reverse order via fsImpl.
+    const vFailVerify = createVirtualFs({ [vf1]: orig1, [vf2]: orig2 }, { ignoreWriteFor: new Set([vf2]) });
+    assert.throws(
+      () =>
+        patchAndVerifySkills({
+          skillNames: ['s1', 's2'],
+          getCandidates: (s) => [`/virtual-only/skills/${s}/SKILL.md`],
+          fsImpl: vFailVerify.fsImpl,
+        }),
+      /Post-write verification failed/
+    );
+    assert.equal(vFailVerify.files.get(vf1), orig1);
+    assert.equal(vFailVerify.files.get(vf2), orig2);
+    assert.deepEqual(
+      vFailVerify.writes.slice(2).map((w) => [w.p, w.data]),
+      [
+        [vf2, orig2],
+        [vf1, orig1],
+      ]
+    );
+
+    // 5d. Partial custom fsImpl missing writeFileSync throws TypeError rather than falling back to real fs.
+    assert.throws(
+      () =>
+        patchAndVerifySkills({
+          skillNames: ['s1'],
+          getCandidates: () => [vf1],
+          fsImpl: { existsSync: () => true, readFileSync: () => orig1 },
+        }),
+      (err) => err instanceof TypeError && /writeFileSync/.test(err.message)
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // auditUpstreamSkills via isolated GEMINI_HOME and virtual fsImpl.
+  const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-audit-'));
+  try {
+    for (const skill of AUTO_INVOKE_SKILLS) {
+      const skillDir = path.join(gemHome, 'config', 'skills', skill);
+      fs.mkdirSync(skillDir, { recursive: true });
+      fs.writeFileSync(path.join(skillDir, 'SKILL.md'), `---\nname: ${skill}\n---\n`, 'utf8');
+    }
+    assert.deepEqual(auditUpstreamSkills({ env: { GEMINI_HOME: gemHome } }), {
+      healthy: true,
+      issues: [],
+    });
+
+    const implFile = path.join(gemHome, 'config', 'skills', 'implement', 'SKILL.md');
+    fs.writeFileSync(implFile, '---\nname: implement\ndisable-model-invocation: true\n---\n', 'utf8');
+    fs.rmSync(path.join(gemHome, 'config', 'skills', 'to-spec'), { recursive: true, force: true });
+    const unhealthy = auditUpstreamSkills({ env: { GEMINI_HOME: gemHome } });
+    assert.equal(unhealthy.healthy, false);
+    assert.deepEqual(unhealthy.issues, [
+      { skill: 'to-spec', status: 'missing' },
+      { skill: 'implement', status: 'unpatched', file: implFile },
+    ]);
+
+    const unreadableAudit = auditUpstreamSkills({
+      skillNames: ['s1'],
+      getCandidates: () => ['/virtual-only/s1/SKILL.md'],
+      fsImpl: {
+        existsSync: () => true,
+        readFileSync: () => {
+          throw new Error('EACCES read denied');
+        },
+      },
+    });
+    assert.equal(unreadableAudit.healthy, false);
+    assert.deepEqual(unreadableAudit.issues, [
+      {
+        skill: 's1',
+        status: 'unreadable',
+        file: '/virtual-only/s1/SKILL.md',
+        error: 'EACCES read denied',
+      },
+    ]);
+  } finally {
+    fs.rmSync(gemHome, { recursive: true, force: true });
   }
 });
 
@@ -806,7 +1237,7 @@ test('command-runner enforces positive default timeout, resolves Windows shims, 
   assert.match(timeoutRes.summary, /timed out after 100ms/);
 });
 
-test('installAntigravityHost rolls back on enable failure/timeout, reports rollback status, cleans temp dirs, and uses unified runner options', () => {
+test('installAntigravityHost rolls back on enable failure/timeout, cleans temp dirs, ignores legacy backdoors, and closes install-to-doctor loop', () => {
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-enable-rb-'));
   const existing = path.join(gemHome, 'config', 'plugins', 'sdd-forge');
   try {
@@ -827,9 +1258,11 @@ test('installAntigravityHost rolls back on enable failure/timeout, reports rollb
         () =>
           installAntigravityHost(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
-            skipUpstream: true,
             spawn: (cmd, args, opts) => {
               calls.push({ cmd, args, opts });
+              if (args.includes('skills@latest')) {
+                seedAutoInvokeSkills(gemHome, { unpatched: true });
+              }
               for (const arg of args) {
                 if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
                   seenTempDirs.add(arg);
@@ -872,8 +1305,10 @@ test('installAntigravityHost rolls back on enable failure/timeout, reports rollb
         () =>
           installAntigravityHost(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
-            skipUpstream: true,
             spawn: (_cmd, args) => {
+              if (args.includes('skills@latest')) {
+                seedAutoInvokeSkills(gemHome, { unpatched: true });
+              }
               for (const arg of args) {
                 if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
                   seenTempDirs.add(arg);
@@ -910,8 +1345,10 @@ test('installAntigravityHost rolls back on enable failure/timeout, reports rollb
         () =>
           installAntigravityHost(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
-            skipUpstream: true,
             spawn: (_cmd, args) => {
+              if (args.includes('skills@latest')) {
+                seedAutoInvokeSkills(gemHome, { unpatched: true });
+              }
               for (const arg of args) {
                 if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
                   seenTempDirs.add(arg);
@@ -940,8 +1377,10 @@ test('installAntigravityHost rolls back on enable failure/timeout, reports rollb
         () =>
           installAntigravityHost(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
-            skipUpstream: true,
             spawn: (_cmd, args) => {
+              if (args.includes('skills@latest')) {
+                seedAutoInvokeSkills(gemHome, { unpatched: true });
+              }
               for (const arg of args) {
                 if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
                   seenTempDirs.add(arg);
@@ -960,13 +1399,9 @@ test('installAntigravityHost rolls back on enable failure/timeout, reports rollb
       }
     }
 
-    // 5. Fresh install (no existing plugin / no backup) cleans up incomplete installation on enable failure.
+    // 5. Fresh install (no existing plugin / no backup) isolates env without mutating process.env.HOME and cleans incomplete install.
     {
       const emptyGemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-fresh-rb-'));
-      const prevHome = process.env.HOME;
-      const prevUserProfile = process.env.USERPROFILE;
-      process.env.HOME = emptyGemHome;
-      process.env.USERPROFILE = emptyGemHome;
       const calls = [];
       const seenTempDirs = new Set();
       try {
@@ -974,9 +1409,11 @@ test('installAntigravityHost rolls back on enable failure/timeout, reports rollb
           () =>
             installAntigravityHost(REPO_ROOT, {
               env: { GEMINI_HOME: emptyGemHome },
-              skipUpstream: true,
               spawn: (cmd, args) => {
                 calls.push([cmd, ...args]);
+                if (args.includes('skills@latest')) {
+                  seedAutoInvokeSkills(emptyGemHome, { unpatched: true });
+                }
                 for (const arg of args) {
                   if (typeof arg === 'string' && arg.includes('sdd-forge-agy-')) {
                     seenTempDirs.add(arg);
@@ -998,39 +1435,77 @@ test('installAntigravityHost rolls back on enable failure/timeout, reports rollb
           assert.equal(fs.existsSync(dir), false);
         }
       } finally {
-        if (prevHome === undefined) delete process.env.HOME;
-        else process.env.HOME = prevHome;
-        if (prevUserProfile === undefined) delete process.env.USERPROFILE;
-        else process.env.USERPROFILE = prevUserProfile;
         fs.rmSync(emptyGemHome, { recursive: true, force: true });
       }
     }
 
-    // 6. Unified runner options (windowsHide + timeouts) applied across validate, install, enable, and withFast.
+    // 6. Full happy path with withFast=true ignores legacy backdoors, verifies runner options, patches skills, and closes doctor loop.
     {
+      const freshGemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-e2e-'));
+      const customEnv = { GEMINI_HOME: freshGemHome };
       const calls = [];
-      const res = installAntigravityHost(REPO_ROOT, {
-        env: { GEMINI_HOME: gemHome },
-        skipUpstream: true,
-        withFast: true,
-        spawn: (cmd, args, opts) => {
-          calls.push({ cmd, args, opts });
-          return { status: 0, stdout: '', stderr: '' };
-        },
-      });
-      assert.equal(res.installed, true);
-      const validateCall = calls.find((c) => c.args[1] === 'validate');
-      const installCall = calls.find((c) => c.args[1] === 'install');
-      const enableCall = calls.find((c) => c.args[1] === 'enable');
-      const fastCall = calls.find((c) => c.args.includes('agy-fast'));
-      assert.equal(validateCall.opts.windowsHide, true);
-      assert.equal(validateCall.opts.timeout, 30_000);
-      assert.equal(installCall.opts.windowsHide, true);
-      assert.equal(installCall.opts.timeout, 120_000);
-      assert.equal(enableCall.opts.windowsHide, true);
-      assert.equal(enableCall.opts.timeout, 30_000);
-      assert.equal(fastCall.opts.windowsHide, true);
-      assert.equal(fastCall.opts.timeout, 120_000);
+      let legacyCallbackCalled = false;
+      try {
+        const res = installAntigravityHost(REPO_ROOT, {
+          env: customEnv,
+          withFast: true,
+          skipUpstream: true,
+          installUpstream: () => {
+            legacyCallbackCalled = true;
+          },
+          patchSkills: () => {
+            legacyCallbackCalled = true;
+          },
+          spawn: (cmd, args, opts) => {
+            calls.push({ cmd, args, opts });
+            if (args.includes('skills@latest')) {
+              seedAutoInvokeSkills(freshGemHome, { unpatched: true });
+            }
+            if (args[1] === 'install') {
+              stagingMod.copyDir(args[2], path.join(freshGemHome, 'config', 'plugins', 'sdd-forge'));
+            }
+            return { status: 0, stdout: '', stderr: '' };
+          },
+        });
+        assert.equal(res.installed, true);
+        assert.equal(legacyCallbackCalled, false);
+
+        const validateCall = calls.find((c) => c.args[1] === 'validate');
+        const upstreamCall = calls.find((c) => c.args.includes('skills@latest'));
+        const installCall = calls.find((c) => c.args[1] === 'install');
+        const enableCall = calls.find((c) => c.args[1] === 'enable');
+        const fastCall = calls.find((c) => c.args.includes('agy-fast'));
+
+        assert.ok(upstreamCall, 'expected npx skills@latest call via unified command runner');
+        assert.equal(upstreamCall.opts.env, customEnv);
+        assert.equal(upstreamCall.opts.windowsHide, true);
+        assert.equal(upstreamCall.opts.timeout, 120_000);
+        assert.equal(validateCall.opts.windowsHide, true);
+        assert.equal(validateCall.opts.timeout, 30_000);
+        assert.equal(installCall.opts.windowsHide, true);
+        assert.equal(installCall.opts.timeout, 120_000);
+        assert.equal(enableCall.opts.windowsHide, true);
+        assert.equal(enableCall.opts.timeout, 30_000);
+        assert.equal(fastCall.opts.windowsHide, true);
+        assert.equal(fastCall.opts.timeout, 120_000);
+
+        assert.deepEqual(
+          calls.map((c) => (c.args.includes('skills@latest') ? 'skills' : c.args.includes('agy-fast') ? 'agy-fast' : c.args[1])),
+          ['validate', 'skills', 'uninstall', 'install', 'enable', 'agy-fast']
+        );
+
+        for (const skill of AUTO_INVOKE_SKILLS) {
+          const skillPath = path.join(freshGemHome, 'config', 'skills', skill, 'SKILL.md');
+          assert.equal(hasFrontmatterKey(fs.readFileSync(skillPath, 'utf8'), 'disable-model-invocation'), false);
+        }
+
+        const doctorRes = antigravityAdapter.doctor({ GEMINI_HOME: freshGemHome });
+        assert.equal(doctorRes.pluginInstalled, true);
+        assert.equal(doctorRes.autoInvokeHealthy, true);
+        assert.deepEqual(doctorRes.skillIssues, []);
+      } finally {
+        fs.rmSync(freshGemHome, { recursive: true, force: true });
+      }
     }
   } finally {
     fs.rmSync(gemHome, { recursive: true, force: true });

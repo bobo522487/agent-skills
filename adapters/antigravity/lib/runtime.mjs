@@ -1,10 +1,15 @@
-// Antigravity adapter runtime: fail-open stdin/workspace parsing, host skill paths, and agy-fast detection.
+// Antigravity adapter runtime: fail-open stdin/workspace parsing, plugin paths, agy-fast detection, and file state store.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-function safeHome() {
+function safeHome(env = process.env) {
+  if (!env || typeof env !== 'object') return '';
+  const explicitHome =
+    process.platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
+  if (explicitHome) return explicitHome;
+  if (env !== process.env) return '';
   try {
     return os.homedir();
   } catch {
@@ -40,21 +45,16 @@ export function resolveWorkspace(payload) {
 }
 
 export function getPluginCandidates(pluginName = 'sdd-forge', env = process.env) {
-  const home = safeHome();
+  const home = safeHome(env);
   return [
-    env.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
-    home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
-    home ? path.join(home, '.agents', 'plugins', pluginName) : '',
-  ].filter(Boolean);
-}
-
-export function getSkillCandidateFiles(skillName, env = process.env) {
-  const home = safeHome();
-  return [
-    env.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'skills', skillName, 'SKILL.md') : '',
-    home ? path.join(home, '.agents', 'skills', skillName, 'SKILL.md') : '',
-    home ? path.join(home, '.gemini', 'config', 'skills', skillName, 'SKILL.md') : '',
-  ].filter(Boolean);
+    ...new Set(
+      [
+        env?.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.agents', 'plugins', pluginName) : '',
+      ].filter(Boolean)
+    ),
+  ];
 }
 
 export function hasAgyFast(ws, env = process.env) {

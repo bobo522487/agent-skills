@@ -3,13 +3,29 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { getPluginCandidates, getSkillCandidateFiles } from '../../adapters/antigravity/lib/runtime.mjs';
-import { hasFrontmatterKey } from '../../core/lib/frontmatter.mjs';
 import { createCommandRunner } from '../lib/command-runner.mjs';
 import { copyDir } from '../lib/staging.mjs';
-import { AUTO_INVOKE_SKILLS, installUpstreamSkills, patchAndVerifySkills } from '../upstream-skills.mjs';
+import {
+  auditUpstreamSkills,
+  installUpstreamSkills,
+  patchAndVerifySkills,
+  resolveHostHome,
+} from '../upstream-skills.mjs';
 
 const INSTALL_TIMEOUT_MS = 120_000;
+
+function getPluginCandidates(pluginName = 'sdd-forge', env = process.env) {
+  const home = resolveHostHome(env);
+  return [
+    ...new Set(
+      [
+        env?.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.agents', 'plugins', pluginName) : '',
+      ].filter(Boolean)
+    ),
+  ];
+}
 
 function safeRemoveDir(dir) {
   if (!dir) return;
@@ -81,9 +97,6 @@ export function installAntigravityHost(
     dryRun = false,
     env = process.env,
     spawn,
-    skipUpstream = false,
-    installUpstream = installUpstreamSkills,
-    patchSkills = patchAndVerifySkills,
   } = {}
 ) {
   const run = createCommandRunner({ spawn });
@@ -101,10 +114,14 @@ export function installAntigravityHost(
       throw new Error(`agy plugin validate --strict failed:\n${validate.summary}`);
     }
 
-    if (!skipUpstream) {
-      installUpstream({ targetAgent: 'antigravity', withDeepModules, dryRun: false });
-      patchSkills(AUTO_INVOKE_SKILLS, (skill) => getSkillCandidateFiles(skill, env), { dryRun: false });
-    }
+    installUpstreamSkills({
+      targetAgent: 'antigravity',
+      withDeepModules,
+      dryRun: false,
+      env,
+      runner: run,
+    });
+    patchAndVerifySkills({ env, dryRun: false });
 
     const existingDir = getPluginCandidates('sdd-forge', env).find((dir) =>
       fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
@@ -165,28 +182,14 @@ export function doctorAntigravityHost(env = process.env) {
   const pluginDir = getPluginCandidates('sdd-forge', env).find((dir) =>
     fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
   );
-
-  const skillIssues = [];
-  for (const skill of AUTO_INVOKE_SKILLS) {
-    const existing = getSkillCandidateFiles(skill, env).filter((f) => fs.existsSync(f));
-    if (existing.length === 0) {
-      skillIssues.push({ skill, status: 'missing' });
-      continue;
-    }
-    for (const file of existing) {
-      const raw = fs.readFileSync(file, 'utf8');
-      if (hasFrontmatterKey(raw, 'disable-model-invocation')) {
-        skillIssues.push({ skill, status: 'unpatched', file });
-      }
-    }
-  }
+  const audit = auditUpstreamSkills({ env });
 
   return {
     host: 'antigravity',
     pluginInstalled: Boolean(pluginDir),
     pluginDir: pluginDir || null,
-    autoInvokeHealthy: skillIssues.length === 0,
-    skillIssues,
+    autoInvokeHealthy: audit.healthy,
+    skillIssues: audit.issues,
   };
 }
 
