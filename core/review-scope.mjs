@@ -4,16 +4,7 @@
 import path from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isMainModule } from './lib/entrypoint.mjs';
-import {
-  classifyFile,
-  decodeUntrackedText,
-  isIgnoredFile,
-  MAX_UNTRACKED_FILE_BYTES,
-  parsePorcelainZ,
-  readUntrackedFile,
-  readWorkingTreeDiff,
-  runGit,
-} from './lib/git-status.mjs';
+import { readWorkingTreeSnapshot } from './lib/git-status.mjs';
 
 export const ROUTE_THRESHOLDS = Object.freeze({ singleAxisMax: 3, highRiskMin: 7 });
 
@@ -67,117 +58,14 @@ const HIGH_RISK_RULES = [
   },
 ];
 
-export { isIgnoredFile };
-
-function splitLinesTrimTrailing(text) {
-  if (!text) return [];
-  const trimmed = text.replace(/\r?\n$/, '');
-  if (!trimmed) return [];
-  return trimmed.split(/\r?\n/);
-}
-
-// Parse `git diff --numstat -z`:
-// Normal record:  "<add>\t<del>\t<path>\0"
-// Rename record:  "<add>\t<del>\t\0<oldPath>\0<newPath>\0"
-export function parseNumstatZ(stdout, ignoredSet = new Set()) {
-  let added = 0;
-  let deleted = 0;
-  if (!stdout) return { added, deleted };
-
-  const tokens = stdout.split('\0');
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i];
-    if (!token) continue;
-    const parts = token.split('\t');
-    if (parts.length < 3) continue;
-
-    const a = parts[0];
-    const d = parts[1];
-    let filePath = parts[2];
-    let origPath = '';
-
-    if (filePath === '') {
-      origPath = (tokens[i + 1] || '').replace(/\\/g, '/');
-      filePath = (tokens[i + 2] || '').replace(/\\/g, '/');
-      i += 2;
-    } else {
-      filePath = filePath.replace(/\\/g, '/');
-    }
-
-    if (
-      (filePath && (ignoredSet.has(filePath) || isIgnoredFile(filePath))) ||
-      (origPath && (ignoredSet.has(origPath) || isIgnoredFile(origPath)))
-    ) {
-      continue;
-    }
-    if (a && a !== '-') added += Number.parseInt(a, 10) || 0;
-    if (d && d !== '-') deleted += Number.parseInt(d, 10) || 0;
-  }
-  return { added, deleted };
-}
-
-function countUntrackedLinesFromRes(res) {
-  if (res.kind !== 'text') return 0;
-  return splitLinesTrimTrailing(decodeUntrackedText(res)).length;
-}
-
-function formatUntrackedDiffFromRes(relPath, res) {
-  if (res.kind === 'missing') return '';
-  if (res.kind === 'oversized') {
-    return `diff --git a/${relPath} b/${relPath}\nnew file (skipped: >${MAX_UNTRACKED_FILE_BYTES} bytes)\n`;
-  }
-  if (res.kind === 'binary') {
-    return `diff --git a/${relPath} b/${relPath}\nBinary file ${relPath} added\n`;
-  }
-  const lines = splitLinesTrimTrailing(decodeUntrackedText(res));
-  const body = lines.map((l) => `+${l}`).join('\n');
-  return `diff --git a/${relPath} b/${relPath}\nnew file\n--- /dev/null\n+++ b/${relPath}\n@@ -0,0 +1,${lines.length} @@\n${body}\n`;
-}
-
-function unquoteDiffPath(raw) {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-function extractDiffFilePath(section) {
-  // Prefer unambiguous unified diff headers over the `diff --git a/... b/...` line
-  // (which breaks when filenames contain ` b/`).
-  const plusMatch = section.match(/^\+\+\+ (?!\/dev\/null$)(?:"?b\/(.+?)"?)$/m);
-  if (plusMatch) return unquoteDiffPath(plusMatch[1]).replace(/\\/g, '/');
-
-  const renameToMatch = section.match(/^rename to (.+)$/m);
-  if (renameToMatch) return unquoteDiffPath(renameToMatch[1]).replace(/\\/g, '/');
-
-  const minusMatch = section.match(/^--- (?!\/dev\/null$)(?:"?a\/(.+?)"?)$/m);
-  if (minusMatch) return unquoteDiffPath(minusMatch[1]).replace(/\\/g, '/');
-
-  const headerMatch = section.match(/^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/m);
-  return headerMatch ? unquoteDiffPath(headerMatch[2]).replace(/\\/g, '/') : '';
-}
-
-export function splitGitDiffByFile(rawDiff) {
-  const sections = [];
-  if (!rawDiff || !rawDiff.trim()) return sections;
-  const parts = rawDiff.split(/(?=^diff --git )/m);
-  for (const part of parts) {
-    const trimmed = part.trimEnd();
-    if (!trimmed) continue;
-    sections.push({ file: extractDiffFilePath(trimmed), text: trimmed });
-  }
-  return sections;
-}
-
 function allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines) {
-  const priorityRank = (file) => {
-    if (highRiskFileSet.has(file)) return 0;
-    return classifyFile(file) === 'code' ? 1 : 2;
+  const priorityRank = (d) => {
+    if (highRiskFileSet.has(d.file)) return 0;
+    return d.category === 'code' ? 1 : 2;
   };
 
   const ordered = [...fileDiffs].sort((a, b) => {
-    const rankDiff = priorityRank(a.file) - priorityRank(b.file);
+    const rankDiff = priorityRank(a) - priorityRank(b);
     return rankDiff !== 0 ? rankDiff : a.file.localeCompare(b.file);
   });
 
@@ -256,50 +144,40 @@ export function matchHighRisk(files) {
 }
 
 export async function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } = {}) {
-  const statusRes = await runGit(ws, ['status', '--porcelain=v1', '-z', '-uall']);
-  if (statusRes.error || statusRes.status !== 0) {
-    return { error: 'Not a git repository or git unavailable' };
+  const snap = await readWorkingTreeSnapshot(ws, {
+    includeStats: true,
+    includeDiff: withDiff,
+    timeoutMs: 5000,
+  });
+  if (!snap.ok) {
+    const error =
+      snap.reason === 'not-a-git-repo' || snap.reason === 'git-unavailable'
+        ? 'Not a git repository or git unavailable'
+        : snap.message || `Git snapshot failed (${snap.reason})`;
+    return { error };
   }
 
-  const entries = parsePorcelainZ(statusRes.stdout || '');
   const changedFilesSet = new Set();
   const riskCheckSet = new Set();
-  const ignoredSet = new Set();
   const untrackedFiles = [];
 
-  for (const e of entries) {
+  for (const e of snap.entries) {
     if (!e.file) continue;
-    if (isIgnoredFile(e.file)) {
-      ignoredSet.add(e.file);
-      continue;
+    if (e.category !== 'ignored') {
+      changedFilesSet.add(e.file);
+      riskCheckSet.add(e.file);
+      if (e.untracked) untrackedFiles.push(e.file);
+    } else if (e.origFile && e.origCategory !== 'ignored') {
+      changedFilesSet.add(e.origFile);
     }
-    changedFilesSet.add(e.file);
-    riskCheckSet.add(e.file);
-    if (e.origFile && !isIgnoredFile(e.origFile)) {
+    if (e.origFile && e.origCategory !== 'ignored') {
       riskCheckSet.add(e.origFile);
     }
-    if (e.untracked) untrackedFiles.push(e.file);
   }
 
   const changedFiles = Array.from(changedFilesSet).sort();
-  const ignoredFiles = Array.from(ignoredSet).sort();
-  const [tree, untrackedResults] = await Promise.all([
-    readWorkingTreeDiff(ws, { withNumstat: true, withDiff }),
-    Promise.all(untrackedFiles.map((uf) => readUntrackedFile(ws, uf))),
-  ]);
-
-  let added = 0;
-  let deleted = 0;
-  for (const rawStat of tree.numstatOutputs) {
-    const stat = parseNumstatZ(rawStat, ignoredSet);
-    added += stat.added;
-    deleted += stat.deleted;
-  }
-
-  for (const res of untrackedResults) {
-    added += countUntrackedLinesFromRes(res);
-  }
-
+  const { ignoredFiles } = snap;
+  const { addedLines: added, deletedLines: deleted } = snap.stats;
   const totalChangedLines = added + deleted;
   const highRiskHits = matchHighRisk(Array.from(riskCheckSet).sort());
   const highRiskFileSet = new Set(highRiskHits.map((h) => h.file));
@@ -318,7 +196,7 @@ export async function computeReviewScope(ws, { withDiff = false, maxDiffLines = 
   }
 
   const summary = {
-    headExists: tree.headExists,
+    headExists: snap.headExists,
     fileCount: changedFiles.length,
     changedFiles,
     ignoredFiles,
@@ -334,33 +212,14 @@ export async function computeReviewScope(ws, { withDiff = false, maxDiffLines = 
 
   if (!withDiff) return summary;
 
-  // Merge sections by file so repos without HEAD don't duplicate staged + unstaged diffs for the same path.
-  const diffsByFile = new Map();
-  const anonymousDiffs = [];
-  for (const rawDiff of tree.diffOutputs) {
-    for (const sec of splitGitDiffByFile(rawDiff)) {
-      if (sec.file && (ignoredSet.has(sec.file) || isIgnoredFile(sec.file))) continue;
-      if (!sec.file) {
-        anonymousDiffs.push(sec);
-      } else if (diffsByFile.has(sec.file)) {
-        diffsByFile.set(sec.file, `${diffsByFile.get(sec.file)}\n${sec.text}`);
-      } else {
-        diffsByFile.set(sec.file, sec.text);
-      }
+  const highRiskDiffSet = new Set(highRiskFileSet);
+  for (const e of snap.entries) {
+    if (e.origFile && highRiskFileSet.has(e.origFile)) {
+      highRiskDiffSet.add(e.file);
     }
   }
-  for (let i = 0; i < untrackedFiles.length; i += 1) {
-    const uf = untrackedFiles[i];
-    const ud = formatUntrackedDiffFromRes(uf, untrackedResults[i]);
-    if (ud && !diffsByFile.has(uf)) diffsByFile.set(uf, ud.trimEnd());
-  }
 
-  const fileDiffs = [
-    ...Array.from(diffsByFile.entries()).map(([file, text]) => ({ file, text })),
-    ...anonymousDiffs,
-  ];
-
-  const budgeted = allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines);
+  const budgeted = allocateDiffBudget(snap.fileDiffs, highRiskDiffSet, maxDiffLines);
   summary.diffTruncated = budgeted.diffTruncated;
   summary.diffTotalLines = budgeted.diffTotalLines;
   summary.diff = budgeted.diff;

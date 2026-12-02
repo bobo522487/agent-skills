@@ -55,7 +55,7 @@ export function resolveSelectedHosts(hostArg) {
   return [adapter];
 }
 
-export function scaffoldWorkspace(cwd = process.cwd(), opts = {}) {
+export async function scaffoldWorkspace(cwd = process.cwd(), opts = {}) {
   return scaffoldDocs(cwd, path.join(REPO_ROOT, 'shared', 'templates'), opts);
 }
 
@@ -124,7 +124,7 @@ export function parseCliArgs(argv) {
   };
 }
 
-function main() {
+async function main() {
   const { cmd, opts } = parseCliArgs(process.argv.slice(2));
 
   if (cmd === 'version' || opts.version) {
@@ -138,7 +138,7 @@ function main() {
   }
 
   if (cmd === 'init') {
-    const res = scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
+    const res = await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
     process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
     return;
   }
@@ -148,7 +148,7 @@ function main() {
     const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
     if (!opts.dryRun) clearUpdateCache();
     if (opts.init) {
-      results.push({ init: scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
+      results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
     }
     process.stdout.write(`${JSON.stringify({ ok: true, results }, null, 2)}\n`);
     return;
@@ -163,7 +163,7 @@ function main() {
 
 if (isMainModule(import.meta.url)) {
   try {
-    main();
+    await main();
   } catch (err) {
     process.stderr.write(`✗ ${err.message}\n`);
     if (err instanceof CliUsageError) {

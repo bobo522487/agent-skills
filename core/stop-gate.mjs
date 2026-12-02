@@ -2,17 +2,10 @@
 // Zero host-specific path probing; accepts injected stateStore & bypassReason.
 
 import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import {
-  isEffectiveCodeChange,
-  parsePorcelainZ,
-  readUntrackedFile,
-  readWorkingTreeDiff,
-  runGit,
-} from './lib/git-status.mjs';
+import { readWorkingTreeSnapshot } from './lib/git-status.mjs';
 
 const DEFAULT_MAX_CONTINUES = 2;
 
@@ -63,66 +56,6 @@ export function createMemoryStateStore() {
     clear() {
       current = null;
     },
-  };
-}
-
-async function hashWorkspacePayload(ws, rawStatus, entries, diffOutputs) {
-  const hash = crypto.createHash('sha256');
-  hash.update(rawStatus);
-  hash.update('\0');
-
-  for (const diffOut of diffOutputs) {
-    hash.update(diffOut);
-    hash.update('\0');
-  }
-
-  const untrackedCode = entries
-    .filter((e) => e.untracked && isEffectiveCodeChange(e.file))
-    .map((e) => e.file)
-    .sort();
-
-  const fileResults = await Promise.all(untrackedCode.map((rel) => readUntrackedFile(ws, rel)));
-  for (let i = 0; i < untrackedCode.length; i += 1) {
-    const rel = untrackedCode[i];
-    const fileRes = fileResults[i];
-    hash.update('\0');
-    hash.update(rel);
-    hash.update('\0');
-    if (fileRes.kind === 'text' || fileRes.kind === 'binary') {
-      hash.update(fileRes.buffer);
-    } else if (fileRes.kind === 'oversized') {
-      hash.update(`${fileRes.size}:${fileRes.mtimeMs}`);
-    } else {
-      hash.update('missing');
-    }
-  }
-
-  return hash.digest('hex').slice(0, 16);
-}
-
-export async function inspectWorkspaceChanges(ws) {
-  const statusRes = await runGit(ws, ['status', '--porcelain=v1', '-z', '-uall'], { timeout: 3000 });
-  if (statusRes.error || statusRes.status !== 0) {
-    return { hasCodeChanges: true, contentHash: '' };
-  }
-
-  const rawStatus = statusRes.stdout || '';
-  const entries = parsePorcelainZ(rawStatus);
-  if (entries.length === 0) {
-    return { hasCodeChanges: false, contentHash: '' };
-  }
-
-  const hasCodeChanges = entries.some(
-    (e) => isEffectiveCodeChange(e.file) || isEffectiveCodeChange(e.origFile)
-  );
-  if (!hasCodeChanges) {
-    return { hasCodeChanges: false, contentHash: '' };
-  }
-
-  const tree = await readWorkingTreeDiff(ws, { withNumstat: false, withDiff: true, timeout: 3000 });
-  return {
-    hasCodeChanges: true,
-    contentHash: await hashWorkspacePayload(ws, rawStatus, entries, tree.diffOutputs),
   };
 }
 
@@ -274,7 +207,9 @@ export async function evaluateStopGate({
     return { decision: 'allow', reason: pkgCheck.reason };
   }
 
-  const { hasCodeChanges, contentHash } = await inspectWorkspaceChanges(cwd);
+  const snap = await readWorkingTreeSnapshot(cwd, { includeFingerprint: true, timeoutMs: 3000 });
+  const hasCodeChanges = snap.ok ? snap.hasEffectiveCodeChanges : true;
+  const contentHash = snap.ok ? snap.contentHash : '';
   const gate = evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, isFreshTurn, maxContinues });
   if (gate.done) return gate.result;
 

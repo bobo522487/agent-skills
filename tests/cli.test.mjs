@@ -14,19 +14,19 @@ import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('scaffoldWorkspace writes 3 templates to git root from nested subdir and is idempotent', () => {
+test('scaffoldWorkspace writes 3 templates to git root from nested subdir and is idempotent', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-cli-init-'));
   try {
     spawnSync('git', ['init'], { cwd: dir, stdio: 'ignore' });
     const sub = path.join(dir, 'packages', 'app');
     fs.mkdirSync(sub, { recursive: true });
 
-    const r1 = scaffoldWorkspace(sub);
+    const r1 = await scaffoldWorkspace(sub);
     assert.equal(r1.actions.filter((a) => a.status === 'add').length, 3);
     assert.equal(fs.existsSync(path.join(dir, 'docs', 'constitution.md')), true);
 
     fs.writeFileSync(path.join(dir, 'docs', 'architecture.md'), 'CUSTOM\n', 'utf8');
-    const r2 = scaffoldWorkspace(sub);
+    const r2 = await scaffoldWorkspace(sub);
     assert.equal(r2.actions.every((a) => a.status === 'skip'), true);
     assert.equal(fs.readFileSync(path.join(dir, 'docs', 'architecture.md'), 'utf8'), 'CUSTOM\n');
   } finally {
