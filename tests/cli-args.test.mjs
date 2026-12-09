@@ -231,6 +231,21 @@ test('parseCliArgs enforces strict per-command option contracts and rejects cros
   assert.equal(parseCliArgs(['install', '--help']).opts.help, true);
   assert.equal(parseCliArgs(['install', '--version']).opts.version, true);
 
+  const checkDefault = parseCliArgs(['check']);
+  assert.equal(checkDefault.cmd, 'check');
+  assert.equal(checkDefault.opts.json, false);
+  assert.equal(checkDefault.opts.withDiff, false);
+  assert.equal(checkDefault.opts.skipGate, false);
+  const checkFull = parseCliArgs(['check', '--cwd', tmpCwd, '--json', '--with-diff', '--skip-gate']);
+  assert.equal(checkFull.opts.cwd, path.resolve(tmpCwd));
+  assert.equal(checkFull.opts.json, true);
+  assert.equal(checkFull.opts.withDiff, true);
+  assert.equal(checkFull.opts.skipGate, true);
+  assert.throws(
+    () => parseCliArgs(['check', '--host', 'dsh']),
+    (err) => err instanceof CliUsageError && err.exitCode === 2 && /not supported for command "check"/.test(err.message)
+  );
+
   const doctorOpts = parseCliArgs(['doctor', '--host', 'dsh', '--profile', 'alpha']);
   assert.equal(doctorOpts.cmd, 'doctor');
   assert.equal(doctorOpts.opts.host, 'dsh');

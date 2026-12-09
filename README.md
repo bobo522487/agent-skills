@@ -1,6 +1,6 @@
 # bobo522487/agent-skills (`sdd-forge`)
 
-> 内核与宿主机解耦的 SDD 工作流：零依赖纯 ESM 确定性内核（`core/`）+ 一等双宿主适配器（Antigravity & DeepSeek Harness Cordis）+ 极简双入口（`/grill-with-docs` → `/implement`）+ 物理只读双轴审查。
+> 内核与宿主机解耦的 SDD 工作流：零依赖纯 ESM 确定性内核（`core/`）+ 一等三宿主适配器（Antigravity / DeepSeek Harness / Gemini）+ 极简双入口（`/grill-with-docs` → `/implement`）+ 物理只读双轴审查。
 
 ## 30 秒安装 / 升级（纯 Node CLI，零第三方依赖）
 
@@ -13,11 +13,17 @@ npx github:bobo522487/agent-skills install --host antigravity
 # 安装 DSH Cordis 插件并注册进 profile（默认 web，可用 --profile 指定）
 npx github:bobo522487/agent-skills install --host dsh --profile web
 
-# 同时安装双宿主 + 脚手架当前仓库文档
+# 安装 Gemini Skills 宿主（含 5 个默认核心上游技能）
+npx github:bobo522487/agent-skills install --host gemini
+
+# 同时安装全部宿主 + 脚手架当前仓库文档与门禁配置
 npx github:bobo522487/agent-skills install --host all --init
 
-# 仅在当前 Git 仓库补齐 3 份工程文档模板（存在即跳过，永不覆盖）
+# 仅在当前 Git 仓库补齐 3 份工程文档模板，并自动探测技术栈生成 .sdd-forge.json 门禁（存在即跳过）
 npx github:bobo522487/agent-skills init
+
+# 在本地终端或 CI 中一键运行与宿主钩子同源的风险算分 + 物理门禁（失败退出码 1，支持 --json）
+npx github:bobo522487/agent-skills check
 ```
 
 - **分层上游技能**：默认仅安装 5 个最小闭环核心技能（`grill-with-docs`、`domain-modeling`、`implement`、`tdd`、`codebase-design`），降低每轮系统提示上下文税；需要 Issue Tracker 规划链或独立排障/重构/复盘工具时可按需叠加 `--with-planning` 与 `--with-extras`。
