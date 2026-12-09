@@ -32,9 +32,13 @@ test('hasCommandOnPath exposes 1-export seam and detects POSIX and Windows execu
     const agyWin = path.join(winBin, 'agy.cmd');
     fs.writeFileSync(agyWin, '@echo off\r\n', 'utf8');
 
-    assert.equal(hasCommandOnPath('agy', { PATH: posixBin }, 'linux'), true);
-    assert.equal(hasCommandOnPath('dsh', { PATH: posixBin }, 'linux'), false);
-    assert.equal(hasCommandOnPath('agy', { PATH: '' }, 'linux'), false);
+    // Native platform check works on both POSIX and Windows (avoids splitting Windows drive letters on ':').
+    assert.equal(hasCommandOnPath('agy', { PATH: posixBin }, process.platform), true);
+    assert.equal(hasCommandOnPath('dsh', { PATH: posixBin }, process.platform), false);
+    assert.equal(hasCommandOnPath('agy', { PATH: '' }, process.platform), false);
+    if (process.platform !== 'win32') {
+      assert.equal(hasCommandOnPath('agy', { PATH: `${tmp}:${posixBin}` }, 'linux'), true);
+    }
 
     assert.equal(hasCommandOnPath('agy', { Path: winBin, PATHEXT: '.EXE;.CMD' }, 'win32'), true);
     assert.equal(hasCommandOnPath('gemini', { Path: winBin, PATHEXT: '.EXE;.CMD' }, 'win32'), false);
