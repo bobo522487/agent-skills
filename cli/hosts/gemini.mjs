@@ -1,0 +1,156 @@
+// Gemini Skills host adapter: deterministic skill bundle assembly (.mjs -> .js ESM conversion),
+// atomic install into GEMINI_SKILLS_DIR (default ~/.gemini/skills/sdd-forge), and doctor diagnostics.
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { TEMPLATE_DOCS } from '../../core/contract.mjs';
+import { atomicReplaceDir } from '../../core/lib/fs-atomic.mjs';
+import { resolveHostHome } from '../../core/lib/host-paths.mjs';
+import { copyDir } from '../lib/staging.mjs';
+
+const SKILL_NAME = 'sdd-forge';
+const CORE_SCRIPT_FILES = Object.freeze([
+  'contract.mjs',
+  'doc-contract.mjs',
+  'review-scope.mjs',
+  'stop-gate.mjs',
+]);
+
+const REFERENCE_MAPPINGS = Object.freeze([
+  ['shared/skills/review-router/SKILL.md', 'references/review-router.md'],
+  ['shared/agents/standards-reviewer.md', 'references/standards-reviewer.md'],
+  ['shared/agents/spec-reviewer.md', 'references/spec-reviewer.md'],
+]);
+
+const RELATIVE_MJS_IMPORT_RE = /(from\s+['"]\.{1,2}\/[^'"]+)\.mjs(['"])/g;
+const DYNAMIC_MJS_IMPORT_RE = /(import\(\s*['"]\.{1,2}\/[^'"]+)\.mjs(['"]\s*\))/g;
+
+export function resolveGeminiSkillDir(env = process.env) {
+  const base =
+    env?.GEMINI_SKILLS_DIR || path.join(resolveHostHome(env) || os.homedir(), '.gemini', 'skills');
+  return path.join(base, SKILL_NAME);
+}
+
+function rewriteMjsToJs(source) {
+  return source
+    .replace(RELATIVE_MJS_IMPORT_RE, '$1.js$2')
+    .replace(DYNAMIC_MJS_IMPORT_RE, '$1.js$2');
+}
+
+function copyMjsFileAsJs(srcFile, destFile) {
+  const raw = fs.readFileSync(srcFile, 'utf8');
+  fs.mkdirSync(path.dirname(destFile), { recursive: true });
+  fs.writeFileSync(destFile, rewriteMjsToJs(raw), 'utf8');
+}
+
+export function assembleGeminiSkillBundle(repoRoot, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+
+  // 1. Entry SKILL.md
+  fs.copyFileSync(
+    path.join(repoRoot, 'adapters', 'gemini', 'SKILL.md'),
+    path.join(destDir, 'SKILL.md')
+  );
+
+  // 2. Deterministic core scripts converted to .js + ESM package.json
+  // (Gemini Skills upload validation rejects .mjs MIME types).
+  const scriptsDir = path.join(destDir, 'scripts');
+  fs.mkdirSync(scriptsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(scriptsDir, 'package.json'),
+    `${JSON.stringify({ type: 'module' }, null, 2)}\n`,
+    'utf8'
+  );
+
+  for (const file of CORE_SCRIPT_FILES) {
+    const outName = file.replace(/\.mjs$/, '.js');
+    copyMjsFileAsJs(path.join(repoRoot, 'core', file), path.join(scriptsDir, outName));
+  }
+
+  const coreLibDir = path.join(repoRoot, 'core', 'lib');
+  for (const entry of fs.readdirSync(coreLibDir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
+    const outName = entry.name.replace(/\.mjs$/, '.js');
+    copyMjsFileAsJs(path.join(coreLibDir, entry.name), path.join(scriptsDir, 'lib', outName));
+  }
+
+  // 3. Review router & read-only reviewer references
+  for (const [srcRel, destRel] of REFERENCE_MAPPINGS) {
+    const destPath = path.join(destDir, destRel);
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, srcRel), destPath);
+  }
+
+  // 4. Static engineering doc templates
+  copyDir(path.join(repoRoot, 'shared', 'templates'), path.join(destDir, 'assets', 'templates'));
+
+  return destDir;
+}
+
+export function installGeminiHost(
+  repoRoot,
+  { dryRun = false, env = process.env, renameSync = fs.renameSync, rmSync = fs.rmSync } = {}
+) {
+  const targetDir = resolveGeminiSkillDir(env);
+  if (dryRun) {
+    return { host: 'gemini', targetDir, dryRun: true };
+  }
+
+  atomicReplaceDir(
+    targetDir,
+    (tmpDir) => {
+      assembleGeminiSkillBundle(repoRoot, tmpDir);
+    },
+    { renameSync, rmSync }
+  );
+
+  return {
+    host: 'gemini',
+    targetDir,
+    installed: true,
+    skillName: SKILL_NAME,
+  };
+}
+
+function collectMjsFiles(dir, rootDir = dir) {
+  if (!fs.existsSync(dir)) return [];
+  const found = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      found.push(...collectMjsFiles(full, rootDir));
+    } else if (entry.isFile() && entry.name.endsWith('.mjs')) {
+      found.push(path.relative(rootDir, full).replace(/\\/g, '/'));
+    }
+  }
+  return found.sort();
+}
+
+export function doctorGeminiHost(env = process.env) {
+  const targetDir = resolveGeminiSkillDir(env);
+  const requiredFiles = [
+    'SKILL.md',
+    'scripts/package.json',
+    ...CORE_SCRIPT_FILES.map((f) => `scripts/${f.replace(/\.mjs$/, '.js')}`),
+    ...REFERENCE_MAPPINGS.map(([, destRel]) => destRel),
+    ...TEMPLATE_DOCS.map((doc) => `assets/templates/${doc}`),
+  ];
+
+  const missingFiles = requiredFiles.filter((rel) => !fs.existsSync(path.join(targetDir, rel)));
+  const disallowedMjsFiles = collectMjsFiles(targetDir);
+
+  return {
+    host: 'gemini',
+    skillInstalled: missingFiles.length === 0 && disallowedMjsFiles.length === 0,
+    skillDir: targetDir,
+    missingFiles,
+    disallowedMjsFiles,
+  };
+}
+
+export const geminiAdapter = {
+  name: 'gemini',
+  install: installGeminiHost,
+  doctor: doctorGeminiHost,
+};

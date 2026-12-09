@@ -64,7 +64,7 @@ test('routing thresholds in AGENTS.md and review-router SKILL.md match core/revi
   const { singleAxisMax, highRiskMin } = ROUTE_THRESHOLDS;
   const dualRange = `${singleAxisMax + 1}–${highRiskMin - 1}`;
 
-  for (const rel of ['shared/rules/AGENTS.md', 'shared/skills/review-router/SKILL.md']) {
+  for (const rel of ['shared/rules/AGENTS.md', 'shared/skills/review-router/SKILL.md', 'adapters/gemini/SKILL.md']) {
     const text = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
     assert.ok(text.includes(`≤${singleAxisMax}`), `${rel} must reference ≤${singleAxisMax}`);
     assert.ok(text.includes(dualRange), `${rel} must reference ${dualRange}`);

@@ -9,6 +9,7 @@ import * as antigravityRuntimeMod from '../adapters/antigravity/lib/runtime.mjs'
 import { antigravityAdapter, assembleAntigravityBundle, installAntigravityHost } from '../cli/hosts/antigravity.mjs';
 import * as dshMod from '../cli/hosts/dsh.mjs';
 import { dshAdapter, installDshHost } from '../cli/hosts/dsh.mjs';
+import { doctorGeminiHost, geminiAdapter, installGeminiHost } from '../cli/hosts/gemini.mjs';
 import { CliUsageError, parseCliArgs, resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
 import * as commandRunnerMod from '../cli/lib/command-runner.mjs';
 import { DEFAULT_COMMAND_TIMEOUT_MS, createCommandRunner, runCommand } from '../cli/lib/command-runner.mjs';
@@ -301,7 +302,7 @@ test('cli doctor accepts --profile for DSH host', () => {
 });
 
 test('host adapters expose uniform install/doctor interface and detect unpatched or missing skills', () => {
-  assert.equal(resolveSelectedHosts('all').length, 2);
+  assert.equal(resolveSelectedHosts('all').length, 3);
   assert.throws(() => resolveSelectedHosts('unknown'), /Unsupported host/);
 
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-doc-'));
@@ -1693,5 +1694,59 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
     }
   } finally {
     fs.rmSync(gemHome, { recursive: true, force: true });
+  }
+});
+
+test('geminiAdapter installs a runnable .js skill bundle atomically and doctor verifies health and .mjs isolation', () => {
+  const skillsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gemini-skills-'));
+  try {
+    const env = { GEMINI_SKILLS_DIR: skillsRoot };
+
+    const dry = installGeminiHost(REPO_ROOT, { dryRun: true, env });
+    assert.equal(dry.host, 'gemini');
+    assert.equal(dry.dryRun, true);
+    assert.equal(fs.existsSync(dry.targetDir), false);
+
+    const beforeDoc = doctorGeminiHost(env);
+    assert.equal(beforeDoc.skillInstalled, false);
+    assert.ok(beforeDoc.missingFiles.includes('SKILL.md'));
+
+    const res = geminiAdapter.install(REPO_ROOT, { env });
+    assert.equal(res.host, 'gemini');
+    assert.equal(res.installed, true);
+    assert.equal(res.skillName, 'sdd-forge');
+
+    const healthyDoc = geminiAdapter.doctor(env);
+    assert.equal(healthyDoc.skillInstalled, true);
+    assert.deepEqual(healthyDoc.missingFiles, []);
+    assert.deepEqual(healthyDoc.disallowedMjsFiles, []);
+
+    const runScope = spawnSync(
+      process.execPath,
+      [path.join(res.targetDir, 'scripts', 'review-scope.js'), '--cwd', REPO_ROOT],
+      { encoding: 'utf8' }
+    );
+    assert.equal(runScope.status, 0, runScope.stderr);
+    const scopeOut = JSON.parse(runScope.stdout);
+    assert.equal(typeof scopeOut.complexity, 'number');
+    assert.ok(['single-axis', 'dual-axis', 'dual-axis-high-risk'].includes(scopeOut.route));
+
+    const cliDoc = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'gemini'],
+      { encoding: 'utf8', env: { ...process.env, GEMINI_SKILLS_DIR: skillsRoot } }
+    );
+    assert.equal(cliDoc.status, 0, cliDoc.stderr);
+    const parsedDoc = JSON.parse(cliDoc.stdout);
+    assert.equal(parsedDoc.hosts.length, 1);
+    assert.equal(parsedDoc.hosts[0].host, 'gemini');
+    assert.equal(parsedDoc.hosts[0].skillInstalled, true);
+
+    fs.writeFileSync(path.join(res.targetDir, 'scripts', 'leak.mjs'), 'export {};\n', 'utf8');
+    const leakedDoc = doctorGeminiHost(env);
+    assert.equal(leakedDoc.skillInstalled, false);
+    assert.deepEqual(leakedDoc.disallowedMjsFiles, ['scripts/leak.mjs']);
+  } finally {
+    fs.rmSync(skillsRoot, { recursive: true, force: true });
   }
 });

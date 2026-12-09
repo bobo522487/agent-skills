@@ -10,14 +10,15 @@ import { isMainModule } from '../core/lib/entrypoint.mjs';
 import { clearUpdateCache } from '../core/update-check.mjs';
 import { antigravityAdapter } from './hosts/antigravity.mjs';
 import { dshAdapter } from './hosts/dsh.mjs';
+import { geminiAdapter } from './hosts/gemini.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
-  '  sdd-forge install [--host antigravity|dsh|all] [--profile <name>] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
-  '  sdd-forge doctor [--host antigravity|dsh|all] [--profile <name>]\n' +
+  '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
+  '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>]\n' +
   '  sdd-forge --version | --help\n';
 
 const GLOBAL_OPTIONS = {
@@ -36,6 +37,7 @@ export class CliUsageError extends Error {
 export const HOST_ADAPTERS = {
   antigravity: antigravityAdapter,
   dsh: dshAdapter,
+  gemini: geminiAdapter,
 };
 
 export function resolveSelectedHosts(hostArg) {
