@@ -12,12 +12,12 @@ import { createCommandRunner } from '../../core/lib/process-runner.mjs';
 const BUNDLE_NAME = 'sdd-forge';
 const DSH_COMMAND_TIMEOUT_MS = 120_000;
 
-export function resolveDshPluginDir(env = process.env) {
+function resolveDshPluginDir(env = process.env) {
   const base = env.DSH_PLUGINS_DIR || path.join(os.homedir(), '.dsh', 'plugins');
   return path.join(base, BUNDLE_NAME);
 }
 
-export function resolveDshProfile(env = process.env, opts = {}) {
+function resolveDshProfile(env = process.env, opts = {}) {
   const profile = opts.profile || env.DSH_PROFILE || 'web';
   const dshHome = env.DSH_HOME || path.join(os.homedir(), '.dsh');
   let profileDir = path.join(dshHome, 'profiles', profile);
@@ -38,7 +38,7 @@ function readJson(file) {
   }
 }
 
-export function readDshRegistration(profileDir, pluginDir) {
+function readDshRegistration(profileDir, pluginDir) {
   const manifest = readJson(path.join(profileDir, 'package.json'));
   const bundles = Array.isArray(manifest?.dsh?.profile?.bundles) ? manifest.dsh.profile.bundles : [];
   const dependency = manifest?.dependencies?.[BUNDLE_NAME];
@@ -56,7 +56,7 @@ export function readDshRegistration(profileDir, pluginDir) {
   return { registered, bundles, dependency, installedLink, resolvedBundleDir };
 }
 
-export function installDshHost(
+function installDshHost(
   repoRoot,
   { dryRun = false, env = process.env, profile, spawn, renameSync = fs.renameSync, rmSync = fs.rmSync } = {}
 ) {
@@ -114,7 +114,7 @@ export function installDshHost(
   };
 }
 
-export function doctorDshHost(env = process.env, opts = {}) {
+function doctorDshHost(env = process.env, opts = {}) {
   const targetDir = resolveDshPluginDir(env);
   const resolved = resolveDshProfile(env, opts);
   const installed = fs.existsSync(path.join(targetDir, 'adapters', 'dsh', 'index.mjs'));

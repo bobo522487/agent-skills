@@ -6,9 +6,12 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as antigravityRuntimeMod from '../adapters/antigravity/lib/runtime.mjs';
-import { antigravityAdapter } from '../cli/hosts/antigravity.mjs';
-import { dshAdapter } from '../cli/hosts/dsh.mjs';
-import { geminiAdapter } from '../cli/hosts/gemini.mjs';
+import * as antigravityHostMod from '../cli/hosts/antigravity.mjs';
+import * as dshHostMod from '../cli/hosts/dsh.mjs';
+import * as geminiHostMod from '../cli/hosts/gemini.mjs';
+const { antigravityAdapter } = antigravityHostMod;
+const { dshAdapter } = dshHostMod;
+const { geminiAdapter } = geminiHostMod;
 import { CliUsageError, parseCliArgs, resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
 import { AUTO_INVOKE_SKILLS, CORE_SKILLS } from '../cli/upstream-skills.mjs';
 
@@ -35,6 +38,9 @@ test('scaffoldWorkspace writes 3 templates to git root from nested subdir and is
 });
 
 test('host adapters expose uniform install/doctor interface and detect unpatched or missing skills', () => {
+  assert.deepEqual(Object.keys(antigravityHostMod), ['antigravityAdapter']);
+  assert.deepEqual(Object.keys(dshHostMod), ['dshAdapter']);
+  assert.deepEqual(Object.keys(geminiHostMod), ['geminiAdapter']);
   assert.equal(resolveSelectedHosts('all').length, 3);
   assert.throws(() => resolveSelectedHosts('unknown'), /Unsupported host/);
 
