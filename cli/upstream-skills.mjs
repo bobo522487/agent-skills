@@ -357,6 +357,7 @@ export function auditUpstreamSkills({
   env = process.env,
   getCandidates = (skill) => getSkillCandidateFiles(skill, env),
   validateSkill,
+  fix = false,
   fsImpl = fs,
 } = {}) {
   const io = resolveFsHandle(fsImpl, { requireWrite: false });
@@ -406,8 +407,40 @@ export function auditUpstreamSkills({
     inspectSkill(skill, { required: false });
   }
 
+  if (!fix) {
+    return {
+      healthy: issues.length === 0,
+      issues,
+    };
+  }
+
+  const unpatchedBySkill = new Map();
+  for (const issue of issues) {
+    if (issue.status !== 'unpatched' || !issue.file) continue;
+    const files = unpatchedBySkill.get(issue.skill) || [];
+    files.push(issue.file);
+    unpatchedBySkill.set(issue.skill, files);
+  }
+
+  let fixed = [];
+  if (unpatchedBySkill.size > 0) {
+    fixed = patchAndVerifySkills({
+      skillNames: [...unpatchedBySkill.keys()],
+      env,
+      getCandidates: (skill) => unpatchedBySkill.get(skill) || [],
+      dryRun: false,
+      fsImpl,
+    });
+  }
+
+  const patchedFiles = new Set(fixed.filter((r) => r.status === 'patched').map((r) => r.filePath));
+  const remainingIssues = issues.filter(
+    (issue) => !(issue.status === 'unpatched' && issue.file && patchedFiles.has(issue.file))
+  );
+
   return {
-    healthy: issues.length === 0,
-    issues,
+    healthy: remainingIssues.length === 0,
+    issues: remainingIssues,
+    fixed,
   };
 }
