@@ -128,3 +128,14 @@ test('shared/skills/sdd/SKILL.md exists with valid sdd frontmatter and AGENTS.md
   const agents = fs.readFileSync(path.join(REPO_ROOT, 'shared', 'rules', 'AGENTS.md'), 'utf8');
   assert.ok(agents.includes('/sdd'), 'AGENTS.md should document /sdd unified entry');
 });
+
+test('repo dogfoods its own .sdd-forge.json gate via scripts/verify-repo.mjs and package.json#verify', () => {
+  const gateConfigPath = path.join(REPO_ROOT, '.sdd-forge.json');
+  assert.equal(fs.existsSync(gateConfigPath), true, 'root .sdd-forge.json must exist for dogfooding');
+  const gateConfig = JSON.parse(fs.readFileSync(gateConfigPath, 'utf8'));
+  assert.equal(Array.isArray(gateConfig.gate) && gateConfig.gate.length >= 2, true);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'scripts', 'verify-repo.mjs')), true);
+
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.scripts?.verify, 'node ./cli/index.mjs check --ci');
+});

@@ -118,6 +118,7 @@ const COMMANDS = {
       json: { type: 'boolean', default: false },
       'with-diff': { type: 'boolean', default: false },
       'skip-gate': { type: 'boolean', default: false },
+      ci: { type: 'boolean', default: false },
     },
     parse(values, base) {
       const rawCwd = requireNonEmptyFlag(values, 'cwd');
@@ -126,11 +127,16 @@ const COMMANDS = {
         json: Boolean(values.json),
         withDiff: Boolean(values['with-diff']),
         skipGate: Boolean(values['skip-gate']),
+        ci: Boolean(values.ci),
         ...base,
       };
     },
     async run(opts) {
-      return runCheck(opts.cwd, { withDiff: opts.withDiff, skipGate: opts.skipGate });
+      return runCheck(opts.cwd, {
+        withDiff: opts.withDiff,
+        skipGate: opts.skipGate,
+        ci: opts.ci,
+      });
     },
   },
   install: {

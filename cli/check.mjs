@@ -10,9 +10,11 @@ const ROUTE_LABELS = Object.freeze({
   'dual-axis-high-risk': '双轴高危审查（≥7 或命中高危路径）',
 });
 
+const CI_COMMAND_TIMEOUT_MS = 120_000;
+
 export async function runCheck(
   cwd = process.cwd(),
-  { withDiff = false, skipGate = false, commandRunner } = {}
+  { withDiff = false, skipGate = false, ci = false, commandRunner } = {}
 ) {
   const scope = await computeReviewScope(cwd, { withDiff });
   if (scope.error) {
@@ -25,11 +27,15 @@ export async function runCheck(
       cwd,
       stateStore: createMemoryStateStore(),
       turnPhase: 'fresh-turn',
+      forceGate: Boolean(ci),
+      ...(ci ? { commandTimeoutMs: CI_COMMAND_TIMEOUT_MS } : {}),
       ...(typeof commandRunner === 'function' ? { commandRunner } : {}),
     });
   }
 
-  const ok = !scope.error && gate.decision !== 'continue';
+  const missingGateInCi =
+    ci && (gate.reason === 'no-package-json' || gate.reason === 'no-lint-boundaries-script');
+  const ok = !scope.error && gate.decision !== 'continue' && !missingGateInCi;
   return { ok, cwd, scope, gate };
 }
 

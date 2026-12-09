@@ -1,0 +1,6 @@
+{
+  "gate": [
+    ["node", "scripts/verify-repo.mjs"],
+    ["node", "--test"]
+  ]
+}
