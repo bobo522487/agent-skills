@@ -25,7 +25,7 @@ const AUTH_TOKENS = new Set([
 
 const API_CONTRACT_TOKENS = new Set(['openapi', 'swagger', 'contract', 'contracts']);
 
-export function tokenizePath(filePath) {
+function tokenizePath(filePath) {
   const normalized = String(filePath || '').replace(/\\/g, '/');
   // Split camelCase / PascalCase / acronyms (e.g. useAuth -> use Auth, OAuthClient -> O Auth Client)
   const splitCamel = normalized
@@ -125,7 +125,7 @@ function allocateDiffBudget(fileDiffs, highRiskFileSet, maxDiffLines) {
 }
 
 // Report ALL matching high-risk categories per file (no early break that hides secondary risks).
-export function matchHighRisk(files) {
+function matchHighRisk(files) {
   const hits = [];
   const seen = new Set();
   for (const file of files) {
@@ -228,7 +228,7 @@ export async function computeReviewScope(ws, { withDiff = false, maxDiffLines = 
   return summary;
 }
 
-export function parseScopeArgs(argv) {
+function parseScopeArgs(argv) {
   const { values } = nodeParseArgs({
     args: argv,
     strict: true,
