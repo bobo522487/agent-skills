@@ -9,6 +9,9 @@ import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { isMainModule } from '../core/lib/entrypoint.mjs';
 import { formatCheckReport, runCheck } from './check.mjs';
 import { antigravityAdapter } from './hosts/antigravity.mjs';
+import { claudeAdapter } from './hosts/claude.mjs';
+import { codexAdapter } from './hosts/codex.mjs';
+import { cursorAdapter } from './hosts/cursor.mjs';
 import { dshAdapter } from './hosts/dsh.mjs';
 import { geminiAdapter } from './hosts/gemini.mjs';
 import { checkForUpdate } from './update-check.mjs';
@@ -19,9 +22,9 @@ const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
   '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate]\n' +
-  '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--upstream-ref <ref>] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
-  '  sdd-forge uninstall [--host antigravity|dsh|gemini|all] [--profile <name>] [--dry-run]\n' +
-  '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>] [--fix] [--check-update]\n' +
+  '  sdd-forge install [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--upstream-ref <ref>] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
+  '  sdd-forge uninstall [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--dry-run]\n' +
+  '  sdd-forge doctor [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--fix] [--check-update]\n' +
   '  sdd-forge --version | --help\n';
 
 const GLOBAL_OPTIONS = {
@@ -41,6 +44,9 @@ export const HOST_ADAPTERS = {
   antigravity: antigravityAdapter,
   dsh: dshAdapter,
   gemini: geminiAdapter,
+  claude: claudeAdapter,
+  cursor: cursorAdapter,
+  codex: codexAdapter,
 };
 
 export function resolveSelectedHosts(hostArg) {
