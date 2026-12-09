@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { isMainModule } from '../core/lib/entrypoint.mjs';
+import { formatCheckReport, runCheck } from './check.mjs';
 import { antigravityAdapter } from './hosts/antigravity.mjs';
 import { dshAdapter } from './hosts/dsh.mjs';
 import { geminiAdapter } from './hosts/gemini.mjs';
@@ -17,6 +18,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
+  '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate]\n' +
   '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--upstream-ref <ref>] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
   '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>] [--check-update]\n' +
   '  sdd-forge --version | --help\n';
@@ -89,6 +91,28 @@ const COMMANDS = {
     },
     async run(opts) {
       return scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
+    },
+  },
+  check: {
+    options: {
+      ...GLOBAL_OPTIONS,
+      cwd: { type: 'string' },
+      json: { type: 'boolean', default: false },
+      'with-diff': { type: 'boolean', default: false },
+      'skip-gate': { type: 'boolean', default: false },
+    },
+    parse(values, base) {
+      const rawCwd = requireNonEmptyFlag(values, 'cwd');
+      return {
+        cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
+        json: Boolean(values.json),
+        withDiff: Boolean(values['with-diff']),
+        skipGate: Boolean(values['skip-gate']),
+        ...base,
+      };
+    },
+    async run(opts) {
+      return runCheck(opts.cwd, { withDiff: opts.withDiff, skipGate: opts.skipGate });
     },
   },
   install: {
@@ -227,6 +251,15 @@ async function main() {
   }
 
   const output = await COMMANDS[cmd].run(opts);
+  if (cmd === 'check') {
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+    } else {
+      process.stdout.write(formatCheckReport(output));
+    }
+    if (!output.ok) process.exitCode = 1;
+    return;
+  }
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
 }
 

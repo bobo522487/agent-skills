@@ -716,6 +716,29 @@ test('doc-contract derives CORE_DOCS from TEMPLATE_DOCS and scaffolds idempotent
     for (const name of TEMPLATE_DOCS) {
       assert.ok(notice.includes(`docs/${name}`), `notice must include docs/${name}`);
     }
+    assert.equal(r1.gateConfig.status, 'unconfigured');
+    assert.equal(typeof r1.bootstrapPrompt, 'string');
+
+    // When package.json has real scripts, scaffoldDocs auto-generates .sdd-forge.json idempotently.
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({
+        name: 'demo',
+        packageManager: 'pnpm@9.0.0',
+        scripts: { typecheck: 'tsc --noEmit', test: 'node --test' },
+      }),
+      'utf8'
+    );
+    const r2 = await scaffoldDocs(dir, tplDir);
+    assert.equal(r2.gateConfig.status, 'add');
+    assert.deepEqual(r2.gateConfig.gate, [
+      ['pnpm', 'run', '--silent', 'typecheck'],
+      ['pnpm', 'run', '--silent', 'test'],
+    ]);
+    assert.equal(fs.existsSync(path.join(dir, '.sdd-forge.json')), true);
+
+    const r3 = await scaffoldDocs(dir, tplDir);
+    assert.equal(r3.gateConfig.status, 'skip');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
