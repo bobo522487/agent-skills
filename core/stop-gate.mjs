@@ -177,15 +177,24 @@ function finalizeFailureResult({
   effectiveCount,
   maxContinues,
   contentHash,
+  failOnRunnerError = false,
 }) {
   if (res.error) {
     const errorMessage =
       typeof res.error === 'string'
         ? res.error
         : res.error.code || res.error.message || 'unknown error';
+    if (!failOnRunnerError) {
+      return {
+        decision: 'allow',
+        reason: 'runner-error',
+        runner: bin,
+        error: errorMessage,
+      };
+    }
     return {
-      decision: 'allow',
-      reason: 'runner-error',
+      decision: 'continue',
+      reason: `[SDD Forge] ${formatStepLabel(bin, label)} 执行异常：${errorMessage}`,
       runner: bin,
       error: errorMessage,
     };
@@ -219,16 +228,22 @@ function finalizeFailureResult({
   };
 }
 
-function defaultCommandRunner({ bin, args, cwd }) {
+function defaultCommandRunner({ bin, args, cwd, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS }) {
   return execFileAsync(bin, args, {
     cwd,
-    timeout: DEFAULT_COMMAND_TIMEOUT_MS,
+    timeout: timeoutMs,
   });
 }
 
-async function runGateStep(spec, cwd, commandRunner) {
+async function runGateStep(spec, cwd, commandRunner, commandTimeoutMs) {
   try {
-    const res = await commandRunner({ bin: spec.bin, args: spec.args, cwd, label: spec.label });
+    const res = await commandRunner({
+      bin: spec.bin,
+      args: spec.args,
+      cwd,
+      label: spec.label,
+      timeoutMs: commandTimeoutMs,
+    });
     if (res && typeof res === 'object') return res;
     return { status: 1, stdout: '', stderr: '', error: new Error('commandRunner returned empty result') };
   } catch (error) {
@@ -241,6 +256,8 @@ export async function evaluateStopGate({
   stateStore,
   turnPhase = 'unknown',
   bypassReason = '',
+  forceGate = false,
+  commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
   maxContinues = DEFAULT_MAX_CONTINUES,
   commandRunner = defaultCommandRunner,
 } = {}) {
@@ -259,8 +276,10 @@ export async function evaluateStopGate({
   const phase = normalizeTurnPhase(turnPhase);
   const effectiveMaxContinues = resolveMaxContinues(maxContinues);
 
-  const snap = await readWorkingTreeSnapshot(cwd, { includeFingerprint: true, timeoutMs: 3000 });
-  const hasCodeChanges = snap.ok ? snap.hasEffectiveCodeChanges : true;
+  const snap = forceGate
+    ? { ok: true, hasEffectiveCodeChanges: true, contentHash: 'ci-force-gate' }
+    : await readWorkingTreeSnapshot(cwd, { includeFingerprint: true, timeoutMs: 3000 });
+  const hasCodeChanges = forceGate ? true : snap.ok ? snap.hasEffectiveCodeChanges : true;
   const contentHash = snap.ok ? snap.contentHash : '';
   const gate = evaluateCounterGate({
     hasCodeChanges,
@@ -274,7 +293,7 @@ export async function evaluateStopGate({
   let lastBin = gatePlan.specs[0].bin;
   for (const spec of gatePlan.specs) {
     lastBin = spec.bin;
-    const res = await runGateStep(spec, cwd, commandRunner);
+    const res = await runGateStep(spec, cwd, commandRunner, commandTimeoutMs);
     if (res.error || res.status !== 0) {
       return finalizeFailureResult({
         res,
@@ -285,6 +304,7 @@ export async function evaluateStopGate({
         effectiveCount: gate.effectiveCount,
         maxContinues: effectiveMaxContinues,
         contentHash: gate.contentHash,
+        failOnRunnerError: forceGate,
       });
     }
   }

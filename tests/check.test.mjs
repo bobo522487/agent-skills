@@ -102,3 +102,43 @@ test('sdd-forge check CLI returns exit 0 on pass, exit 1 on gate failure, and va
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sdd-forge check --ci runs gate on clean working tree and fails closed on runner error', async () => {
+  const dir = makeTempRepo();
+  try {
+    fs.writeFileSync(
+      path.join(dir, '.sdd-forge.json'),
+      JSON.stringify({ gate: [['node', '-e', 'process.exit(0)']] }),
+      'utf8'
+    );
+    spawnSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    spawnSync('git', ['commit', '-m', 'add gate'], { cwd: dir, stdio: 'ignore' });
+
+    // Default mode skips gate when working tree is clean.
+    const defaultClean = await runCheck(dir, {
+      commandRunner: async () => {
+        throw new Error('should not run on clean tree without --ci');
+      },
+    });
+    assert.equal(defaultClean.ok, true);
+    assert.equal(defaultClean.gate.reason, 'no-code-changes');
+
+    // CI mode runs gate even when working tree is clean.
+    const ciPass = await runCheck(dir, {
+      ci: true,
+      commandRunner: async () => ({ status: 0, stdout: 'ok', stderr: '', error: null }),
+    });
+    assert.equal(ciPass.ok, true);
+    assert.equal(ciPass.gate.reason, 'passed');
+
+    // CI mode fails closed on runner-error (unlike fail-open Agent Stop hook).
+    const ciRunnerErr = await runCheck(dir, {
+      ci: true,
+      commandRunner: async () => ({ status: 1, stdout: '', stderr: '', error: new Error('ENOENT') }),
+    });
+    assert.equal(ciRunnerErr.ok, false);
+    assert.equal(ciRunnerErr.gate.decision, 'continue');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
