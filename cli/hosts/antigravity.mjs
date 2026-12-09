@@ -3,11 +3,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { copyDir, safeRemove } from '../../core/lib/fs-atomic.mjs';
-import { resolveHostHome } from '../../core/lib/host-paths.mjs';
+import { AUTO_INVOKE_SKILLS } from '../../core/contract.mjs';
+import { copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { createCommandRunner } from '../../core/lib/process-runner.mjs';
 import {
-  AUTO_INVOKE_SKILLS,
   auditUpstreamSkills,
   installUpstreamSkills,
   patchAndVerifySkills,

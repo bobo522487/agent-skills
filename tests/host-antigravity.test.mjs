@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { antigravityAdapter } from '../cli/hosts/antigravity.mjs';
-import { AUTO_INVOKE_SKILLS, CORE_SKILLS } from '../cli/upstream-skills.mjs';
+import { AUTO_INVOKE_SKILLS, CORE_SKILLS } from '../core/contract.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import * as fsAtomicMod from '../core/lib/fs-atomic.mjs';
 
