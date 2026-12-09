@@ -1155,3 +1155,98 @@ test('readWorkingTreeSnapshot keeps file diffs intact when file content contains
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('evaluateStopGate runs .sdd-forge.json multi-command gate fail-fast without package.json', async () => {
+  const dir = makeTempGitRepo({ withCommit: true });
+  try {
+    fs.writeFileSync(
+      path.join(dir, '.sdd-forge.json'),
+      JSON.stringify({
+        gate: [
+          ['pytest', '-q'],
+          { bin: 'ruff', args: ['check', '.'], label: 'ruff lint' },
+          ['mypy', '.'],
+        ],
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(dir, 'app.py'), 'print("hi")\n', 'utf8');
+
+    const executed = [];
+    const store = createMemoryStateStore();
+    const failRes = await evaluateStopGate({
+      cwd: dir,
+      stateStore: store,
+      commandRunner: async ({ bin, args, label }) => {
+        executed.push({ bin, args, label });
+        if (bin === 'ruff') return { status: 1, stdout: '', stderr: 'E501 line too long', error: null };
+        return { status: 0, stdout: 'ok', stderr: '', error: null };
+      },
+    });
+
+    assert.equal(failRes.decision, 'continue');
+    assert.equal(failRes.runner, 'ruff');
+    assert.match(failRes.reason, /ruff lint 未通过/);
+    assert.match(failRes.reason, /E501 line too long/);
+    assert.deepEqual(
+      executed.map((e) => e.bin),
+      ['pytest', 'ruff']
+    );
+
+    const passExecuted = [];
+    const passRes = await evaluateStopGate({
+      cwd: dir,
+      stateStore: store,
+      commandRunner: async ({ bin }) => {
+        passExecuted.push(bin);
+        return { status: 0, stdout: '', stderr: '', error: null };
+      },
+    });
+    assert.equal(passRes.decision, 'allow');
+    assert.equal(passRes.reason, 'passed');
+    assert.deepEqual(passExecuted, ['pytest', 'ruff', 'mypy']);
+    assert.deepEqual(store.get(), { count: 0, contentHash: '' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('evaluateStopGate prefers package.json#sddForge.gate over default lint:boundaries', async () => {
+  const dir = makeTempGitRepo({ withCommit: true });
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({
+        name: 'demo',
+        scripts: { 'lint:boundaries': 'echo should-not-run' },
+        sddForge: {
+          gate: [
+            ['npm', 'run', 'typecheck'],
+            ['npm', 'test'],
+          ],
+        },
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'export const x = 1;\n', 'utf8');
+
+    const calls = [];
+    const res = await evaluateStopGate({
+      cwd: dir,
+      stateStore: createMemoryStateStore(),
+      commandRunner: async ({ bin, args }) => {
+        calls.push([bin, ...args]);
+        return { status: 0, stdout: '', stderr: '', error: null };
+      },
+    });
+
+    assert.equal(res.decision, 'allow');
+    assert.equal(res.reason, 'passed');
+    assert.deepEqual(calls, [
+      ['npm', 'run', 'typecheck'],
+      ['npm', 'test'],
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
