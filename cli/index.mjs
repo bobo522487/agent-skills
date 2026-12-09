@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// sdd-forge zero-dep ESM CLI: init, install, doctor.
+// sdd-forge zero-dep ESM CLI: init, check, install, uninstall, doctor.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,7 +20,8 @@ const USAGE =
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
   '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate]\n' +
   '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--upstream-ref <ref>] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
-  '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>] [--check-update]\n' +
+  '  sdd-forge uninstall [--host antigravity|dsh|gemini|all] [--profile <name>] [--dry-run]\n' +
+  '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>] [--fix] [--check-update]\n' +
   '  sdd-forge --version | --help\n';
 
 const GLOBAL_OPTIONS = {
@@ -50,6 +51,17 @@ export function resolveSelectedHosts(hostArg) {
     throw new CliUsageError(`Unsupported host "${hostArg}". Supported: ${supported}`);
   }
   return [adapter];
+}
+
+export function detectAvailableHosts(env = process.env, opts = {}) {
+  const detected = [];
+  for (const adapter of Object.values(HOST_ADAPTERS)) {
+    const probe = adapter.detect(env, opts);
+    if (probe?.detected) {
+      detected.push({ adapter, probe });
+    }
+  }
+  return detected;
 }
 
 export async function scaffoldWorkspace(cwd = process.cwd(), opts = {}) {
@@ -158,12 +170,58 @@ const COMMANDS = {
       };
     },
     async run(opts) {
-      const adapters = resolveSelectedHosts(opts.host ?? 'antigravity');
+      let adapters;
+      let detectedHosts;
+      if (opts.host) {
+        adapters = resolveSelectedHosts(opts.host);
+      } else {
+        const detected = detectAvailableHosts(process.env, opts);
+        if (detected.length === 0) {
+          const supported = [...Object.keys(HOST_ADAPTERS), 'all'].join('|');
+          throw new CliUsageError(
+            `No supported host auto-detected on this machine. Specify one explicitly with --host ${supported}`
+          );
+        }
+        adapters = detected.map((item) => item.adapter);
+        detectedHosts = adapters.map((adapter) => adapter.name);
+      }
       const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
       if (opts.init) {
         results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
       }
-      return { ok: true, results };
+      return { ok: true, ...(detectedHosts ? { detectedHosts } : {}), results };
+    },
+  },
+  uninstall: {
+    options: {
+      ...GLOBAL_OPTIONS,
+      host: { type: 'string' },
+      profile: { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
+    },
+    parse(values, base) {
+      const host = requireNonEmptyFlag(values, 'host');
+      const profile = requireNonEmptyFlag(values, 'profile');
+      if (!base.help && !base.version && host !== undefined) {
+        resolveSelectedHosts(host);
+      }
+      return { host, profile, dryRun: Boolean(values['dry-run']), ...base };
+    },
+    async run(opts) {
+      let adapters;
+      let detectedHosts;
+      if (opts.host) {
+        adapters = resolveSelectedHosts(opts.host);
+      } else {
+        const detected = detectAvailableHosts(process.env, opts);
+        adapters = detected.map((item) => item.adapter);
+        detectedHosts = adapters.map((adapter) => adapter.name);
+        if (adapters.length === 0) {
+          return { ok: true, detectedHosts: [], results: [] };
+        }
+      }
+      const results = adapters.map((adapter) => adapter.uninstall(opts));
+      return { ok: true, ...(detectedHosts ? { detectedHosts } : {}), results };
     },
   },
   doctor: {
@@ -171,6 +229,7 @@ const COMMANDS = {
       ...GLOBAL_OPTIONS,
       host: { type: 'string' },
       profile: { type: 'string' },
+      fix: { type: 'boolean', default: false },
       'check-update': { type: 'boolean', default: false },
     },
     parse(values, base) {
@@ -179,11 +238,19 @@ const COMMANDS = {
       if (!base.help && !base.version && host !== undefined) {
         resolveSelectedHosts(host);
       }
-      return { host, profile, checkUpdate: Boolean(values['check-update']), ...base };
+      return {
+        host,
+        profile,
+        fix: Boolean(values.fix),
+        checkUpdate: Boolean(values['check-update']),
+        ...base,
+      };
     },
     async run(opts) {
       const adapters = resolveSelectedHosts(opts.host ?? 'all');
-      const hosts = adapters.map((adapter) => adapter.doctor(process.env, opts));
+      const hosts = adapters.map((adapter) =>
+        adapter.doctor(process.env, { ...opts, repoRoot: REPO_ROOT })
+      );
       const report = { repoRoot: REPO_ROOT, hosts };
       if (opts.checkUpdate) {
         report.update = await checkForUpdate({

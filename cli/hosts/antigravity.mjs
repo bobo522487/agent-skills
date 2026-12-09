@@ -1,4 +1,4 @@
-// Antigravity host adapter: bundle assembly, strict validation install with rollback, and local doctor diagnostics.
+// Antigravity host adapter: host detection, bundle assembly, strict validation install with rollback, uninstall, and local doctor diagnostics/fix.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +6,7 @@ import path from 'node:path';
 import { copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { createCommandRunner } from '../../core/lib/process-runner.mjs';
 import { auditUpstreamSkills, installUpstreamSkills } from '../upstream-skills.mjs';
+import { hasCommandOnPath } from './env-probe.mjs';
 
 const INSTALL_TIMEOUT_MS = 120_000;
 
@@ -20,6 +21,31 @@ function getAntigravityPluginCandidates(pluginName = 'sdd-forge', env = process.
       ].filter(Boolean)
     ),
   ];
+}
+
+function detectAntigravityHost(env = process.env, { platform = process.platform } = {}) {
+  const installed = getAntigravityPluginCandidates('sdd-forge', env).find((dir) =>
+    fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
+  );
+  if (installed) {
+    return { host: 'antigravity', detected: true, reason: 'plugin-installed' };
+  }
+
+  const home = resolveHostHome(env);
+  const configDirs = [
+    env?.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins') : '',
+    home ? path.join(home, '.gemini', 'config', 'plugins') : '',
+    home ? path.join(home, '.agents', 'plugins') : '',
+  ].filter(Boolean);
+  if (configDirs.some((dir) => fs.existsSync(dir))) {
+    return { host: 'antigravity', detected: true, reason: 'config-dir' };
+  }
+
+  if (hasCommandOnPath('agy', env, platform)) {
+    return { host: 'antigravity', detected: true, reason: 'cli-on-path' };
+  }
+
+  return { host: 'antigravity', detected: false, reason: null };
 }
 
 function rollbackAndThrow({ run, env, stepLabel, failure, backupDir, cleanupNewInstall = false }) {
@@ -167,11 +193,46 @@ function installAntigravityHost(
   }
 }
 
-function doctorAntigravityHost(env = process.env) {
+function uninstallAntigravityHost({ dryRun = false, env = process.env, spawn } = {}) {
   const pluginDir = getAntigravityPluginCandidates('sdd-forge', env).find((dir) =>
     fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
   );
-  const audit = auditUpstreamSkills({ env });
+  if (dryRun) {
+    return {
+      host: 'antigravity',
+      pluginDir: pluginDir || null,
+      wasInstalled: Boolean(pluginDir),
+      dryRun: true,
+    };
+  }
+  if (!pluginDir) {
+    return {
+      host: 'antigravity',
+      pluginDir: null,
+      wasInstalled: false,
+      uninstalled: true,
+    };
+  }
+
+  const run = createCommandRunner({ spawn });
+  const res = run('agy', ['plugin', 'uninstall', 'sdd-forge'], { env });
+  if (!res.ok) {
+    throw new Error(`agy plugin uninstall sdd-forge failed: ${res.summary}`);
+  }
+  return {
+    host: 'antigravity',
+    pluginDir,
+    wasInstalled: true,
+    uninstalled: true,
+  };
+}
+
+function doctorAntigravityHost(env = process.env, opts = {}) {
+  const fix = Boolean(opts?.fix);
+  const pluginDir = getAntigravityPluginCandidates('sdd-forge', env).find((dir) =>
+    fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
+  );
+  const audit = auditUpstreamSkills({ env, fix });
 
   return {
     host: 'antigravity',
@@ -179,11 +240,14 @@ function doctorAntigravityHost(env = process.env) {
     pluginDir: pluginDir || null,
     autoInvokeHealthy: audit.healthy,
     skillIssues: audit.issues,
+    ...(fix ? { fixed: audit.fixed || [] } : {}),
   };
 }
 
 export const antigravityAdapter = {
   name: 'antigravity',
+  detect: detectAntigravityHost,
   install: installAntigravityHost,
+  uninstall: uninstallAntigravityHost,
   doctor: doctorAntigravityHost,
 };

@@ -7,16 +7,13 @@
 前置：`node >= 20`、`git`（安装 Antigravity 时另需 `agy` CLI；安装 DSH 时需 `dsh` 与 `pnpm` CLI）。
 
 ```bash
-# 安装 / 升级 Antigravity 宿主（默认）
+# 零参数自动探测本机已安装宿主（Antigravity / DSH / Gemini）并安装
+npx github:bobo522487/agent-skills install
+
+# 也可显式指定单一宿主或全部宿主（支持 --profile 指定 DSH profile）
 npx github:bobo522487/agent-skills install --host antigravity
-
-# 安装 DSH Cordis 插件并注册进 profile（默认 web，可用 --profile 指定）
 npx github:bobo522487/agent-skills install --host dsh --profile web
-
-# 安装 Gemini Skills 宿主（含 5 个默认核心上游技能）
 npx github:bobo522487/agent-skills install --host gemini
-
-# 同时安装全部宿主 + 脚手架当前仓库文档与门禁配置
 npx github:bobo522487/agent-skills install --host all --init
 
 # 仅在当前 Git 仓库补齐 3 份工程文档模板，并自动探测技术栈生成 .sdd-forge.json 门禁（存在即跳过）
@@ -24,6 +21,12 @@ npx github:bobo522487/agent-skills init
 
 # 在本地终端或 CI 中一键运行与宿主钩子同源的风险算分 + 物理门禁（失败退出码 1，支持 --json）
 npx github:bobo522487/agent-skills check
+
+# 诊断宿主健康状态，或加上 --fix 本地自动修复缺失 bundle 与未补丁技能
+npx github:bobo522487/agent-skills doctor --fix
+
+# 干净卸载指定宿主（省略 --host 时自动探测）
+npx github:bobo522487/agent-skills uninstall
 ```
 
 - **分层上游技能**：默认仅安装 5 个最小闭环核心技能（`grill-with-docs`、`domain-modeling`、`implement`、`tdd`、`codebase-design`），降低每轮系统提示上下文税；需要 Issue Tracker 规划链或独立排障/重构/复盘工具时可按需叠加 `--with-planning` 与 `--with-extras`。

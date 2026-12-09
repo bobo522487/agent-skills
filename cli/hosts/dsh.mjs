@@ -1,4 +1,4 @@
-// DeepSeek Harness (DSH) Cordis plugin installer & doctor diagnostics.
+// DeepSeek Harness (DSH) Cordis plugin detector, installer, uninstaller & doctor diagnostics.
 // A DSH bundle only loads when it is registered in a profile's
 // `dsh.profile.bundles`; copying files alone is not an installation.
 
@@ -6,20 +6,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { realpathSafe } from '../../core/lib/entrypoint.mjs';
-import { atomicReplaceDir, copyDir } from '../../core/lib/fs-atomic.mjs';
+import { atomicReplaceDir, copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { createCommandRunner } from '../../core/lib/process-runner.mjs';
+import { hasCommandOnPath } from './env-probe.mjs';
 
 const BUNDLE_NAME = 'sdd-forge';
 const DSH_COMMAND_TIMEOUT_MS = 120_000;
 
 function resolveDshPluginDir(env = process.env) {
-  const base = env.DSH_PLUGINS_DIR || path.join(os.homedir(), '.dsh', 'plugins');
+  const base = env.DSH_PLUGINS_DIR || path.join(resolveHostHome(env) || os.homedir(), '.dsh', 'plugins');
   return path.join(base, BUNDLE_NAME);
 }
 
 function resolveDshProfile(env = process.env, opts = {}) {
   const profile = opts.profile || env.DSH_PROFILE || 'web';
-  const dshHome = env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  const dshHome = env.DSH_HOME || path.join(resolveHostHome(env) || os.homedir(), '.dsh');
   let profileDir = path.join(dshHome, 'profiles', profile);
 
   // When invoked from inside a DSH profile shell, honour its explicit dir,
@@ -28,6 +29,20 @@ function resolveDshProfile(env = process.env, opts = {}) {
     profileDir = env.DSH_PROFILE_DIR;
   }
   return { profile, dshHome, profileDir };
+}
+
+function detectDshHost(env = process.env, { platform = process.platform } = {}) {
+  if (env?.DSH_HOME || env?.DSH_PLUGINS_DIR || env?.DSH_PROFILE_DIR) {
+    return { host: 'dsh', detected: true, reason: 'env-configured' };
+  }
+  const home = resolveHostHome(env);
+  if (home && fs.existsSync(path.join(home, '.dsh'))) {
+    return { host: 'dsh', detected: true, reason: 'config-dir' };
+  }
+  if (hasCommandOnPath('dsh', env, platform)) {
+    return { host: 'dsh', detected: true, reason: 'cli-on-path' };
+  }
+  return { host: 'dsh', detected: false, reason: null };
 }
 
 function readJson(file) {
@@ -114,12 +129,68 @@ function installDshHost(
   };
 }
 
+function uninstallDshHost({ dryRun = false, env = process.env, profile, spawn } = {}) {
+  const targetDir = resolveDshPluginDir(env);
+  const resolved = resolveDshProfile(env, { profile });
+  const installed = fs.existsSync(targetDir);
+  const registration = readDshRegistration(resolved.profileDir, targetDir);
+  const wasInstalled = installed || registration.registered;
+
+  if (dryRun) {
+    return {
+      host: 'dsh',
+      targetDir,
+      profile: resolved.profile,
+      profileDir: resolved.profileDir,
+      wasInstalled,
+      registered: registration.registered,
+      dryRun: true,
+    };
+  }
+
+  if (registration.registered) {
+    const run = createCommandRunner({ spawn });
+    const r = run('dsh', ['plugin', '--profile', resolved.profile, 'remove', BUNDLE_NAME], {
+      env,
+      timeoutMs: DSH_COMMAND_TIMEOUT_MS,
+    });
+    if (!r.ok) {
+      throw new Error(`dsh plugin remove 失败（${r.summary}）`);
+    }
+  }
+
+  safeRemove(targetDir);
+  return {
+    host: 'dsh',
+    targetDir,
+    profile: resolved.profile,
+    profileDir: resolved.profileDir,
+    wasInstalled,
+    uninstalled: true,
+  };
+}
+
 function doctorDshHost(env = process.env, opts = {}) {
+  const fix = Boolean(opts?.fix);
   const targetDir = resolveDshPluginDir(env);
   const resolved = resolveDshProfile(env, opts);
-  const installed = fs.existsSync(path.join(targetDir, 'adapters', 'dsh', 'index.mjs'));
-  const patch = fs.existsSync(path.join(targetDir, 'cordis.patch.yml'));
-  const registration = readDshRegistration(resolved.profileDir, targetDir);
+  let installed = fs.existsSync(path.join(targetDir, 'adapters', 'dsh', 'index.mjs'));
+  let patch = fs.existsSync(path.join(targetDir, 'cordis.patch.yml'));
+  let registration = readDshRegistration(resolved.profileDir, targetDir);
+  const fixed = [];
+
+  if (fix && opts?.repoRoot && (!installed || !patch || !registration.registered)) {
+    try {
+      installDshHost(opts.repoRoot, { env, profile: opts.profile, spawn: opts.spawn });
+      fixed.push({ target: BUNDLE_NAME, status: 'reinstalled' });
+      installed = fs.existsSync(path.join(targetDir, 'adapters', 'dsh', 'index.mjs'));
+      patch = fs.existsSync(path.join(targetDir, 'cordis.patch.yml'));
+      registration = readDshRegistration(resolved.profileDir, targetDir);
+    } catch (err) {
+      fixed.push({ target: BUNDLE_NAME, status: 'failed', error: err?.message || 'reinstall failed' });
+    }
+  }
+
   return {
     host: 'dsh',
     pluginInstalled: installed && patch,
@@ -129,11 +200,14 @@ function doctorDshHost(env = process.env, opts = {}) {
     registered: registration.registered,
     dependency: registration.dependency,
     bundlePatch: patch,
+    ...(fix ? { fixed } : {}),
   };
 }
 
 export const dshAdapter = {
   name: 'dsh',
+  detect: detectDshHost,
   install: installDshHost,
+  uninstall: uninstallDshHost,
   doctor: doctorDshHost,
 };

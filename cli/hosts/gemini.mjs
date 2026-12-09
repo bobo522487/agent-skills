@@ -1,12 +1,13 @@
-// Gemini Skills host adapter: deterministic sdd-forge skill bundle assembly (.mjs -> .js ESM conversion),
-// delegation of tiered upstream skill lifecycle to cli/upstream-skills.mjs, and doctor diagnostics.
+// Gemini Skills host adapter: host detection, deterministic sdd-forge skill bundle assembly (.mjs -> .js ESM conversion),
+// delegation of tiered upstream skill lifecycle to cli/upstream-skills.mjs, uninstall, and doctor diagnostics/fix.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TEMPLATE_DOCS } from '../../core/contract.mjs';
-import { atomicReplaceDir, copyDir, resolveHostHome } from '../../core/lib/fs-atomic.mjs';
+import { atomicReplaceDir, copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { auditUpstreamSkills, installUpstreamSkillsFromGit } from '../upstream-skills.mjs';
+import { hasCommandOnPath } from './env-probe.mjs';
 
 const SKILL_NAME = 'sdd-forge';
 const CORE_SCRIPT_FILES = Object.freeze([
@@ -48,6 +49,20 @@ function resolveGeminiSkillsRoot(env = process.env) {
 
 function resolveGeminiSkillDir(env = process.env) {
   return path.join(resolveGeminiSkillsRoot(env), SKILL_NAME);
+}
+
+function detectGeminiHost(env = process.env, { platform = process.platform } = {}) {
+  if (env?.GEMINI_SKILLS_DIR) {
+    return { host: 'gemini', detected: true, reason: 'env-configured' };
+  }
+  const home = resolveHostHome(env);
+  if (home && fs.existsSync(path.join(home, '.gemini', 'skills'))) {
+    return { host: 'gemini', detected: true, reason: 'skills-dir' };
+  }
+  if (hasCommandOnPath('gemini', env, platform)) {
+    return { host: 'gemini', detected: true, reason: 'cli-on-path' };
+  }
+  return { host: 'gemini', detected: false, reason: null };
 }
 
 function rewriteMjsToJs(source) {
@@ -206,7 +221,31 @@ function installGeminiHost(
   };
 }
 
-function doctorGeminiHost(env = process.env) {
+function uninstallGeminiHost({ dryRun = false, env = process.env } = {}) {
+  const skillsRoot = resolveGeminiSkillsRoot(env);
+  const targetDir = resolveGeminiSkillDir(env);
+  const existed = fs.existsSync(targetDir);
+  if (dryRun) {
+    return {
+      host: 'gemini',
+      targetDir,
+      skillsRoot,
+      wasInstalled: existed,
+      dryRun: true,
+    };
+  }
+  safeRemove(targetDir);
+  return {
+    host: 'gemini',
+    targetDir,
+    skillsRoot,
+    wasInstalled: existed,
+    uninstalled: true,
+  };
+}
+
+function doctorGeminiHost(env = process.env, opts = {}) {
+  const fix = Boolean(opts?.fix);
   const skillsRoot = resolveGeminiSkillsRoot(env);
   const targetDir = resolveGeminiSkillDir(env);
   const requiredFiles = [
@@ -217,15 +256,29 @@ function doctorGeminiHost(env = process.env) {
     ...TEMPLATE_DOCS.map((doc) => `assets/templates/${doc}`),
   ];
 
-  const missingFiles = requiredFiles.filter((rel) => !fs.existsSync(path.join(targetDir, rel)));
-  const disallowedMjsFiles = collectMjsFiles(targetDir);
+  let missingFiles = requiredFiles.filter((rel) => !fs.existsSync(path.join(targetDir, rel)));
+  let disallowedMjsFiles = collectMjsFiles(targetDir);
+  const fixed = [];
+
+  if (fix && opts?.repoRoot && (missingFiles.length > 0 || disallowedMjsFiles.length > 0)) {
+    atomicReplaceDir(targetDir, (tmpDir) => {
+      assembleGeminiSkillBundle(opts.repoRoot, tmpDir);
+    });
+    fixed.push({ target: SKILL_NAME, status: 'rebuilt' });
+    missingFiles = requiredFiles.filter((rel) => !fs.existsSync(path.join(targetDir, rel)));
+    disallowedMjsFiles = collectMjsFiles(targetDir);
+  }
 
   const upstreamAudit = auditUpstreamSkills({
     env,
+    fix,
     getCandidates: (skill) => [path.join(skillsRoot, skill, 'SKILL.md')],
     validateSkill: ({ skill, skillDir }) =>
       collectMjsFiles(skillDir).length > 0 ? { skill, status: 'disallowed-mjs' } : null,
   });
+  if (fix && Array.isArray(upstreamAudit.fixed)) {
+    fixed.push(...upstreamAudit.fixed);
+  }
 
   const skillInstalled = missingFiles.length === 0 && disallowedMjsFiles.length === 0;
   const upstreamSkillsInstalled = upstreamAudit.healthy;
@@ -240,11 +293,14 @@ function doctorGeminiHost(env = process.env) {
     missingFiles,
     disallowedMjsFiles,
     upstreamSkillIssues: upstreamAudit.issues,
+    ...(fix ? { fixed } : {}),
   };
 }
 
 export const geminiAdapter = {
   name: 'gemini',
+  detect: detectGeminiHost,
   install: installGeminiHost,
+  uninstall: uninstallGeminiHost,
   doctor: doctorGeminiHost,
 };
