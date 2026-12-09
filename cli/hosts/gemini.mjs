@@ -6,11 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEMPLATE_DOCS } from '../../core/contract.mjs';
 import { atomicReplaceDir, copyDir, resolveHostHome } from '../../core/lib/fs-atomic.mjs';
-import {
-  auditUpstreamSkills,
-  installUpstreamSkillsFromGit,
-  resolveRequestedSkills,
-} from '../upstream-skills.mjs';
+import { auditUpstreamSkills, installUpstreamSkillsFromGit } from '../upstream-skills.mjs';
 
 const SKILL_NAME = 'sdd-forge';
 const CORE_SCRIPT_FILES = Object.freeze([
@@ -159,16 +155,20 @@ function installGeminiHost(
 ) {
   const skillsRoot = resolveGeminiSkillsRoot(env);
   const targetDir = resolveGeminiSkillDir(env);
-  const requestedSkills = skipUpstream
-    ? []
-    : resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
-
   if (dryRun) {
+    const upstreamSkills = skipUpstream
+      ? []
+      : installUpstreamSkillsFromGit(skillsRoot, {
+          withPlanning,
+          withExtras,
+          withDeepModules,
+          dryRun: true,
+        });
     return {
       host: 'gemini',
       targetDir,
       skillsRoot,
-      upstreamSkills: requestedSkills,
+      upstreamSkills,
       dryRun: true,
     };
   }
@@ -184,7 +184,9 @@ function installGeminiHost(
   const installedUpstreamSkills = skipUpstream
     ? []
     : installUpstreamSkillsFromGit(skillsRoot, {
-        skillNames: requestedSkills,
+        withPlanning,
+        withExtras,
+        withDeepModules,
         upstreamSourceDir,
         upstreamRef,
         transformSkillDir: transformGeminiUpstreamSkill,

@@ -7,11 +7,8 @@ import { CliUsageError, parseCliArgs } from '../cli/index.mjs';
 import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
   auditUpstreamSkills,
-  getSkillCandidateFiles,
   installUpstreamSkills,
   installUpstreamSkillsFromGit,
-  patchAndVerifySkills,
-  resolveRequestedSkills,
 } from '../cli/upstream-skills.mjs';
 import {
   AUTO_INVOKE_SKILLS,
@@ -24,49 +21,20 @@ import {
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { createCommandRunner } from '../core/lib/process-runner.mjs';
 
-test('upstream-skills export surface, candidate resolution, and installUpstreamSkills via command-runner', () => {
-  assert.equal('patchSkillFile' in upstreamSkillsMod, false);
+test('upstream-skills exposes 3-export lifecycle seam, resolves tiers via dryRun, and installs+patches via command-runner', () => {
   assert.deepEqual(Object.keys(upstreamSkillsMod).sort(), [
     'auditUpstreamSkills',
-    'getSkillCandidateFiles',
     'installUpstreamSkills',
     'installUpstreamSkillsFromGit',
-    'patchAndVerifySkills',
-    'resolveRequestedSkills',
   ]);
   assert.equal(CORE_SKILLS.length, 5);
   assert.equal(PLANNING_SKILLS.length, 3);
   assert.equal(EXTRA_SKILLS.length, 4);
   assert.equal(AUTO_INVOKE_SKILLS.length, 6);
-  assert.deepEqual(resolveRequestedSkills(), [...CORE_SKILLS]);
-  assert.deepEqual(resolveRequestedSkills({ withPlanning: true }), [...CORE_SKILLS, ...PLANNING_SKILLS]);
-  assert.deepEqual(resolveRequestedSkills({ withExtras: true }), [...CORE_SKILLS, ...EXTRA_SKILLS]);
-  assert.deepEqual(
-    resolveRequestedSkills({ withPlanning: true, withExtras: true, withDeepModules: true }),
-    [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS, 'setup-ts-deep-modules']
-  );
 
-  // Candidate resolution isolates explicit env (including empty {}) without leaking host os.homedir(), and deduplicates paths.
-  assert.deepEqual(getSkillCandidateFiles('', { GEMINI_HOME: '/tmp/gem' }), []);
-  assert.deepEqual(getSkillCandidateFiles('implement', {}), []);
-  assert.deepEqual(getSkillCandidateFiles('implement', { GEMINI_HOME: '/tmp/gem' }), [
-    path.join('/tmp/gem', 'config', 'skills', 'implement', 'SKILL.md'),
-  ]);
-  assert.deepEqual(
-    getSkillCandidateFiles('implement', {
-      HOME: '/tmp/h',
-      USERPROFILE: '/tmp/h',
-      GEMINI_HOME: path.join('/tmp/h', '.gemini'),
-    }),
-    [
-      path.join('/tmp/h', '.gemini', 'config', 'skills', 'implement', 'SKILL.md'),
-      path.join('/tmp/h', '.agents', 'skills', 'implement', 'SKILL.md'),
-    ]
-  );
-
-  // dryRun does not invoke runner and returns expected skill list.
+  // Tier resolution through both install seams in dryRun mode.
   let called = false;
-  const dryRes = installUpstreamSkills({
+  const dryCore = installUpstreamSkills({
     dryRun: true,
     runner: () => {
       called = true;
@@ -74,13 +42,48 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
     },
   });
   assert.equal(called, false);
-  assert.deepEqual(dryRes, { expected: CORE_SKILLS, dryRun: true });
+  assert.deepEqual(dryCore, { expected: [...CORE_SKILLS], dryRun: true });
+  assert.deepEqual(installUpstreamSkills({ withPlanning: true, dryRun: true }).expected, [
+    ...CORE_SKILLS,
+    ...PLANNING_SKILLS,
+  ]);
+  assert.deepEqual(installUpstreamSkills({ withExtras: true, dryRun: true }).expected, [
+    ...CORE_SKILLS,
+    ...EXTRA_SKILLS,
+  ]);
+  assert.deepEqual(
+    installUpstreamSkillsFromGit('/unused', {
+      withPlanning: true,
+      withExtras: true,
+      withDeepModules: true,
+      dryRun: true,
+    }),
+    [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS, 'setup-ts-deep-modules']
+  );
 
-  const dryDeep = installUpstreamSkills({ withDeepModules: true, dryRun: true });
-  assert.equal(dryDeep.expected.length, CORE_SKILLS.length + 1);
-  assert.equal(dryDeep.expected.includes('setup-ts-deep-modules'), true);
+  // Empty isolated env does not leak host os.homedir() during auditUpstreamSkills.
+  const isolatedAudit = auditUpstreamSkills({ env: {} });
+  assert.equal(isolatedAudit.healthy, false);
+  assert.equal(isolatedAudit.issues.length, CORE_SKILLS.length);
+  assert.equal(isolatedAudit.issues.every((i) => i.status === 'missing'), true);
 
-  // Success path via createCommandRunner passes env, timeout 120_000, stdio inherit, and Windows/POSIX shims.
+  // Success path via createCommandRunner passes env, timeout 120_000, stdio inherit, Windows/POSIX shims, and patches auto-invoke skills.
+  const makeCleanVirtualFs = (skills) => {
+    const map = new Map();
+    for (const s of skills) {
+      map.set(`/virtual/${s}/SKILL.md`, `---\nname: ${s}\ndisable-model-invocation: true\n---\n# ${s}\n`);
+    }
+    return {
+      map,
+      getCandidates: (s) => [`/virtual/${s}/SKILL.md`],
+      fsImpl: {
+        existsSync: (p) => map.has(p),
+        readFileSync: (p) => map.get(p),
+        writeFileSync: (p, data) => { map.set(p, data); },
+      },
+    };
+  };
+
   const customEnv = { GEMINI_HOME: '/tmp/custom-gem', PATH: process.env.PATH || '' };
   const posixCalls = [];
   const posixRunner = createCommandRunner({
@@ -90,14 +93,18 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
       return { status: 0, stdout: '', stderr: '' };
     },
   });
+  const posixVfs = makeCleanVirtualFs(CORE_SKILLS);
   const okRes = installUpstreamSkills({
     targetAgent: 'antigravity',
     withDeepModules: true,
     env: customEnv,
     runner: posixRunner,
+    getCandidates: posixVfs.getCandidates,
+    fsImpl: posixVfs.fsImpl,
   });
   assert.equal(okRes.dryRun, false);
   assert.equal(okRes.expected.length, CORE_SKILLS.length + 1);
+  assert.equal(okRes.patched.every((r) => r.status === 'patched'), true);
   assert.equal(posixCalls.length, 1);
   assert.equal(posixCalls[0].cmd, 'npx');
   assert.equal(posixCalls[0].opts.shell, false);
@@ -125,7 +132,14 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
       return { status: 0, stdout: '', stderr: '' };
     },
   });
-  installUpstreamSkills({ targetAgent: 'dsh', env: customEnv, runner: winRunner });
+  const winVfs = makeCleanVirtualFs(CORE_SKILLS);
+  installUpstreamSkills({
+    targetAgent: 'dsh',
+    env: customEnv,
+    runner: winRunner,
+    getCandidates: winVfs.getCandidates,
+    fsImpl: winVfs.fsImpl,
+  });
   assert.equal(winCalls[0].cmd, 'npx.cmd');
   assert.equal(winCalls[0].opts.shell, true);
 
@@ -174,49 +188,42 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
   );
 });
 
-test('patchAndVerifySkills is transactional across real and virtual fsImpl handles and auditUpstreamSkills diagnoses issues', () => {
+test('installUpstreamSkills patches auto-invoke skills transactionally across real and virtual fsImpl and auditUpstreamSkills diagnoses issues', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-patch-tx-'));
+  const okRunner = () => ({ ok: true, summary: '' });
+  const coreAutoInvoke = CORE_SKILLS.filter((s) => AUTO_INVOKE_SKILLS.includes(s));
+  const [firstSkill, secondSkill, ...restSkills] = coreAutoInvoke;
   try {
-    const f1 = path.join(dir, 's1', 'SKILL.md');
-    const f2 = path.join(dir, 's2', 'SKILL.md');
-    fs.mkdirSync(path.dirname(f1), { recursive: true });
-    fs.mkdirSync(path.dirname(f2), { recursive: true });
-    const orig1 = '---\nname: s1\ndisable-model-invocation: true\n---\n# S1\n';
-    const orig2 = '---\nname: s2\ndisable-model-invocation: true\n---\n# S2\n';
-    fs.writeFileSync(f1, orig1, 'utf8');
-    fs.writeFileSync(f2, orig2, 'utf8');
+    const originals = new Map();
+    for (const s of coreAutoInvoke) {
+      const f = path.join(dir, s, 'SKILL.md');
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      const content = `---\nname: ${s}\ndisable-model-invocation: true\n---\n# ${s}\n`;
+      originals.set(s, { file: f, content });
+      fs.writeFileSync(f, content, 'utf8');
+    }
 
-    // Case 1: missing third skill aborts in Phase 1 before touching f1/f2.
+    // Case 1: missing auto-invoke skill aborts in Phase 1 before touching any file.
+    const missingSkill = restSkills[0] || secondSkill;
+    fs.rmSync(originals.get(missingSkill).file);
     assert.throws(
       () =>
-        patchAndVerifySkills({
-          skillNames: ['s1', 's2', 'missing'],
+        installUpstreamSkills({
+          runner: okRunner,
           getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
         }),
       /not found/
     );
-    assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
-    assert.equal(fs.readFileSync(f2, 'utf8'), orig2);
+    assert.equal(fs.readFileSync(originals.get(firstSkill).file, 'utf8'), originals.get(firstSkill).content);
+    fs.writeFileSync(originals.get(missingSkill).file, originals.get(missingSkill).content, 'utf8');
 
-    // Case 2: dryRun reports would-patch without touching disk.
-    const dryPlan = patchAndVerifySkills({
-      skillNames: ['s1', 's2'],
-      getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
-      dryRun: true,
-    });
-    assert.deepEqual(
-      dryPlan.map((r) => r.status),
-      ['would-patch', 'would-patch']
-    );
-    assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
-
-    // Case 3: write failure on s2 rolls back s1 through injected fsImpl.writeFileSync.
+    // Case 2: write failure on 2nd skill rolls back 1st skill through injected fsImpl.writeFileSync.
     let writeCount = 0;
     const writeLog = [];
     assert.throws(
       () =>
-        patchAndVerifySkills({
-          skillNames: ['s1', 's2'],
+        installUpstreamSkills({
+          runner: okRunner,
           getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
           fsImpl: {
             existsSync: fs.existsSync,
@@ -232,33 +239,31 @@ test('patchAndVerifySkills is transactional across real and virtual fsImpl handl
       /EACCES simulated/
     );
     assert.equal(writeLog.length, 3);
-    assert.equal(writeLog[2], f1);
-    assert.equal(fs.readFileSync(f1, 'utf8'), orig1);
-    assert.equal(fs.readFileSync(f2, 'utf8'), orig2);
+    assert.equal(writeLog[2], originals.get(firstSkill).file);
+    assert.equal(fs.readFileSync(originals.get(firstSkill).file, 'utf8'), originals.get(firstSkill).content);
+    assert.equal(fs.readFileSync(originals.get(secondSkill).file, 'utf8'), originals.get(secondSkill).content);
 
-    // Case 4: successful patch strips key and second run reports already-clean.
-    const patched = patchAndVerifySkills({
-      skillNames: ['s1', 's2'],
+    // Case 3: successful install strips key and second run reports already-clean.
+    const patched = installUpstreamSkills({
+      runner: okRunner,
       getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
-    });
-    assert.deepEqual(
-      patched.map((r) => r.status),
-      ['patched', 'patched']
-    );
-    assert.equal(hasFrontmatterKey(fs.readFileSync(f1, 'utf8'), 'disable-model-invocation'), false);
-    assert.equal(hasFrontmatterKey(fs.readFileSync(f2, 'utf8'), 'disable-model-invocation'), false);
-    const cleanAgain = patchAndVerifySkills({
-      skillNames: ['s1', 's2'],
+    }).patched;
+    assert.equal(patched.every((r) => r.status === 'patched'), true);
+    for (const s of coreAutoInvoke) {
+      assert.equal(hasFrontmatterKey(fs.readFileSync(originals.get(s).file, 'utf8'), 'disable-model-invocation'), false);
+    }
+    const cleanAgain = installUpstreamSkills({
+      runner: okRunner,
       getCandidates: (s) => [path.join(dir, s, 'SKILL.md')],
-    });
-    assert.deepEqual(
-      cleanAgain.map((r) => r.status),
-      ['already-clean', 'already-clean']
-    );
+    }).patched;
+    assert.equal(cleanAgain.every((r) => r.status === 'already-clean'), true);
 
-    // Case 5: pure virtual in-memory fsImpl on non-existent paths proves zero bare fs.*Sync bypass.
-    const createVirtualFs = (initialFiles, { failOnWriteCount = 0, ignoreWriteFor = new Set() } = {}) => {
-      const files = new Map(Object.entries(initialFiles));
+    // Case 4: pure virtual in-memory fsImpl on non-existent paths proves zero bare fs.*Sync bypass.
+    const createVirtualFs = ({ failOnWriteCount = 0, ignoreWriteFor = new Set() } = {}) => {
+      const files = new Map();
+      for (const s of coreAutoInvoke) {
+        files.set(`/virtual-only/skills/${s}/SKILL.md`, originals.get(s).content);
+      }
       const writes = [];
       let count = 0;
       return {
@@ -284,67 +289,64 @@ test('patchAndVerifySkills is transactional across real and virtual fsImpl handl
       };
     };
 
-    const vf1 = '/virtual-only/skills/s1/SKILL.md';
-    const vf2 = '/virtual-only/skills/s2/SKILL.md';
+    const vf1 = `/virtual-only/skills/${firstSkill}/SKILL.md`;
+    const vf2 = `/virtual-only/skills/${secondSkill}/SKILL.md`;
 
-    // 5a. Virtual happy path succeeds with zero real filesystem entries.
-    const vOk = createVirtualFs({ [vf1]: orig1, [vf2]: orig2 });
-    const vOkRes = patchAndVerifySkills({
-      skillNames: ['s1', 's2'],
+    // 4a. Virtual happy path succeeds with zero real filesystem entries.
+    const vOk = createVirtualFs();
+    const vOkRes = installUpstreamSkills({
+      runner: okRunner,
       getCandidates: (s) => [`/virtual-only/skills/${s}/SKILL.md`],
       fsImpl: vOk.fsImpl,
-    });
-    assert.deepEqual(
-      vOkRes.map((r) => r.status),
-      ['patched', 'patched']
-    );
+    }).patched;
+    assert.equal(vOkRes.every((r) => r.status === 'patched'), true);
     assert.equal(hasFrontmatterKey(vOk.files.get(vf1), 'disable-model-invocation'), false);
     assert.equal(hasFrontmatterKey(vOk.files.get(vf2), 'disable-model-invocation'), false);
 
-    // 5b. Virtual write failure on 2nd write rolls back vf1 in virtual map.
-    const vFailWrite = createVirtualFs({ [vf1]: orig1, [vf2]: orig2 }, { failOnWriteCount: 2 });
+    // 4b. Virtual write failure on 2nd write rolls back vf1 in virtual map.
+    const vFailWrite = createVirtualFs({ failOnWriteCount: 2 });
     assert.throws(
       () =>
-        patchAndVerifySkills({
-          skillNames: ['s1', 's2'],
+        installUpstreamSkills({
+          runner: okRunner,
           getCandidates: (s) => [`/virtual-only/skills/${s}/SKILL.md`],
           fsImpl: vFailWrite.fsImpl,
         }),
       /virtual write error/
     );
-    assert.equal(vFailWrite.files.get(vf1), orig1);
-    assert.equal(vFailWrite.files.get(vf2), orig2);
+    assert.equal(vFailWrite.files.get(vf1), originals.get(firstSkill).content);
+    assert.equal(vFailWrite.files.get(vf2), originals.get(secondSkill).content);
     assert.equal(vFailWrite.writes[2].p, vf1);
-    assert.equal(vFailWrite.writes[2].data, orig1);
+    assert.equal(vFailWrite.writes[2].data, originals.get(firstSkill).content);
 
-    // 5c. Post-write verification failure on vf2 rolls back BOTH vf2 and vf1 in reverse order via fsImpl.
-    const vFailVerify = createVirtualFs({ [vf1]: orig1, [vf2]: orig2 }, { ignoreWriteFor: new Set([vf2]) });
+    // 4c. Post-write verification failure on vf2 rolls back BOTH vf2 and vf1 in reverse order via fsImpl.
+    const vFailVerify = createVirtualFs({ ignoreWriteFor: new Set([vf2]) });
     assert.throws(
       () =>
-        patchAndVerifySkills({
-          skillNames: ['s1', 's2'],
+        installUpstreamSkills({
+          runner: okRunner,
           getCandidates: (s) => [`/virtual-only/skills/${s}/SKILL.md`],
           fsImpl: vFailVerify.fsImpl,
         }),
       /Post-write verification failed/
     );
-    assert.equal(vFailVerify.files.get(vf1), orig1);
-    assert.equal(vFailVerify.files.get(vf2), orig2);
+    assert.equal(vFailVerify.files.get(vf1), originals.get(firstSkill).content);
+    assert.equal(vFailVerify.files.get(vf2), originals.get(secondSkill).content);
     assert.deepEqual(
       vFailVerify.writes.slice(2).map((w) => [w.p, w.data]),
       [
-        [vf2, orig2],
-        [vf1, orig1],
+        [vf2, originals.get(secondSkill).content],
+        [vf1, originals.get(firstSkill).content],
       ]
     );
 
-    // 5d. Partial custom fsImpl missing writeFileSync throws TypeError rather than falling back to real fs.
+    // 4d. Partial custom fsImpl missing writeFileSync throws TypeError rather than falling back to real fs.
     assert.throws(
       () =>
-        patchAndVerifySkills({
-          skillNames: ['s1'],
+        installUpstreamSkills({
+          runner: okRunner,
           getCandidates: () => [vf1],
-          fsImpl: { existsSync: () => true, readFileSync: () => orig1 },
+          fsImpl: { existsSync: () => true, readFileSync: () => originals.get(firstSkill).content },
         }),
       (err) => err instanceof TypeError && /writeFileSync/.test(err.message)
     );

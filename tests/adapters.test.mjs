@@ -7,7 +7,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as runtimeMod from '../adapters/antigravity/lib/runtime.mjs';
 import { createFileStateStore } from '../adapters/antigravity/lib/runtime.mjs';
-import { apply, buildReviewPlan, createBoundedSessionStores } from '../adapters/dsh/index.mjs';
+import * as dshAdapterMod from '../adapters/dsh/index.mjs';
+const { apply } = dshAdapterMod;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -289,22 +290,48 @@ test('DSH Cordis adapter injects workspace, runs in-process async turn-stopping,
     assert.equal(degraded.readOnlyMode, 'single-session-degraded');
     assert.match(degraded.isolationHeader, /未启用（宿主不支持/);
 
-    const isolated = await buildReviewPlan(ws, { hasReadOnlySubagents: true });
+    // With host subagents present, sdd_review_scope reports subagent-isolated mode through apply().
+    const isolatedTools = {};
+    apply(
+      {
+        subagents: {},
+        tools: { register: (t) => { isolatedTools[t.name] = t; } },
+      },
+      { cwd: ws }
+    );
+    const isolated = await isolatedTools.sdd_review_scope.execute({ cwd: ws });
     assert.equal(isolated.readOnlyMode, 'subagent-isolated');
   } finally {
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
 
-test('createBoundedSessionStores caps memory growth via LRU eviction', () => {
-  const pool = createBoundedSessionStores(2);
-  const s1 = pool.get('s1');
-  s1.set({ count: 1, contentHash: 'a' });
-  pool.get('s2');
-  assert.equal(pool.get('s1').get().count, 1);
-  pool.get('s3');
-  assert.equal(pool.size, 2);
-  assert.equal(pool.get('s2').get().count, 0);
+test('DSH adapter exposes only Cordis { name, apply } seam and caps session stores via LRU eviction', async () => {
+  assert.deepEqual(Object.keys(dshAdapterMod).sort(), ['apply', 'name']);
+
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-lru-'));
+  try {
+    spawnSync('git', ['init'], { cwd: ws, stdio: 'ignore' });
+    fs.writeFileSync(
+      path.join(ws, 'package.json'),
+      JSON.stringify({ name: 'lru-demo', scripts: { 'lint:boundaries': 'node -e "process.exit(1)"' } }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(ws, 'index.js'), 'export const x = 1;\n', 'utf8');
+
+    const handlers = {};
+    apply({ on: (ev, fn) => { handlers[ev] = fn; } }, { cwd: ws, maxSessionStores: 2 });
+
+    // s1 -> count 1, s2 -> count 1, touch s1 -> count 2 (s1 stays hot), s3 -> evicts s2.
+    assert.equal((await handlers['agent/turn-stopping']({ sessionId: 's1' })).count, 1);
+    assert.equal((await handlers['agent/turn-stopping']({ sessionId: 's2' })).count, 1);
+    assert.equal((await handlers['agent/turn-stopping']({ sessionId: 's1' })).count, 2);
+    assert.equal((await handlers['agent/turn-stopping']({ sessionId: 's3' })).count, 1);
+    // s2 was evicted, so next hit starts fresh at count 1 rather than count 2.
+    assert.equal((await handlers['agent/turn-stopping']({ sessionId: 's2' })).count, 1);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
 });
 
 test('DSH Cordis adapter obeys strict Cordis inject/get service proxy guard', async () => {
