@@ -17,7 +17,7 @@ test('antigravityAdapter.install assembles a self-contained plugin bundle with v
     () =>
       antigravityAdapter.install(REPO_ROOT, {
         spawn: (cmd, args) => {
-          assert.equal(cmd, 'agy');
+          assert.match(cmd, /^agy(\.cmd)?$/i);
           assert.deepEqual(args.slice(0, 3), ['plugin', 'validate', '--strict']);
           const out = args[3];
           assert.equal(fs.existsSync(path.join(out, '.antigravity-plugin', 'plugin.json')), true);
