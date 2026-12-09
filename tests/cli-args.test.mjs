@@ -201,6 +201,8 @@ test('parseCliArgs enforces strict per-command option contracts and rejects cros
     'all',
     '--profile',
     'web',
+    '--with-planning',
+    '--with-extras',
     '--with-deep-modules',
     '--with-fast',
     '--init',
@@ -211,6 +213,8 @@ test('parseCliArgs enforces strict per-command option contracts and rejects cros
   assert.equal(installFull.cmd, 'install');
   assert.equal(installFull.opts.host, 'all');
   assert.equal(installFull.opts.profile, 'web');
+  assert.equal(installFull.opts.withPlanning, true);
+  assert.equal(installFull.opts.withExtras, true);
   assert.equal(installFull.opts.withDeepModules, true);
   assert.equal(installFull.opts.withFast, true);
   assert.equal(installFull.opts.init, true);

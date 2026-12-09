@@ -6,12 +6,12 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { doctorGeminiHost, geminiAdapter, installGeminiHost } from '../cli/hosts/gemini.mjs';
-import { AUTO_INVOKE_SKILLS, CORE_SKILLS, installUpstreamSkillsFromGit } from '../cli/upstream-skills.mjs';
+import { AUTO_INVOKE_SKILLS, CORE_SKILLS, EXTRA_SKILLS, PLANNING_SKILLS, installUpstreamSkillsFromGit } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('geminiAdapter installs sdd-forge + all 12 upstream CORE_SKILLS atomically and doctor verifies health', () => {
+test('geminiAdapter installs sdd-forge + minimal CORE_SKILLS atomically, supports optional tiers, and doctor verifies health', () => {
   const skillsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gemini-skills-'));
   const fakeUpstream = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gemini-upstream-'));
   try {
@@ -38,6 +38,8 @@ test('geminiAdapter installs sdd-forge + all 12 upstream CORE_SKILLS atomically 
     assert.equal(dry.host, 'gemini');
     assert.equal(dry.dryRun, true);
     assert.deepEqual(dry.upstreamSkills, [...CORE_SKILLS]);
+    const dryWithTiers = installGeminiHost(REPO_ROOT, { dryRun: true, env, withPlanning: true, withExtras: true });
+    assert.deepEqual(dryWithTiers.upstreamSkills, [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS]);
     assert.equal(fs.existsSync(dry.targetDir), false);
 
     const beforeDoc = doctorGeminiHost(env);

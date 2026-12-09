@@ -8,6 +8,8 @@ import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
   AUTO_INVOKE_SKILLS,
   CORE_SKILLS,
+  EXTRA_SKILLS,
+  PLANNING_SKILLS,
   UPSTREAM_REF,
   UPSTREAM_REPO,
   auditUpstreamSkills,
@@ -15,6 +17,7 @@ import {
   installUpstreamSkills,
   installUpstreamSkillsFromGit,
   patchAndVerifySkills,
+  resolveRequestedSkills,
 } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { createCommandRunner } from '../core/lib/process-runner.mjs';
@@ -24,6 +27,8 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
   assert.deepEqual(Object.keys(upstreamSkillsMod).sort(), [
     'AUTO_INVOKE_SKILLS',
     'CORE_SKILLS',
+    'EXTRA_SKILLS',
+    'PLANNING_SKILLS',
     'UPSTREAM_REF',
     'UPSTREAM_REPO',
     'auditUpstreamSkills',
@@ -32,9 +37,19 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
     'installUpstreamSkillsFromGit',
     'patchAndVerifySkills',
     'resolveHostHome',
+    'resolveRequestedSkills',
   ]);
-  assert.equal(CORE_SKILLS.length, 12);
+  assert.equal(CORE_SKILLS.length, 5);
+  assert.equal(PLANNING_SKILLS.length, 3);
+  assert.equal(EXTRA_SKILLS.length, 4);
   assert.equal(AUTO_INVOKE_SKILLS.length, 6);
+  assert.deepEqual(resolveRequestedSkills(), [...CORE_SKILLS]);
+  assert.deepEqual(resolveRequestedSkills({ withPlanning: true }), [...CORE_SKILLS, ...PLANNING_SKILLS]);
+  assert.deepEqual(resolveRequestedSkills({ withExtras: true }), [...CORE_SKILLS, ...EXTRA_SKILLS]);
+  assert.deepEqual(
+    resolveRequestedSkills({ withPlanning: true, withExtras: true, withDeepModules: true }),
+    [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS, 'setup-ts-deep-modules']
+  );
 
   // Candidate resolution isolates explicit env (including empty {}) without leaking host os.homedir(), and deduplicates paths.
   assert.deepEqual(getSkillCandidateFiles('', { GEMINI_HOME: '/tmp/gem' }), []);
@@ -67,7 +82,7 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
   assert.deepEqual(dryRes, { expected: CORE_SKILLS, dryRun: true });
 
   const dryDeep = installUpstreamSkills({ withDeepModules: true, dryRun: true });
-  assert.equal(dryDeep.expected.length, 13);
+  assert.equal(dryDeep.expected.length, CORE_SKILLS.length + 1);
   assert.equal(dryDeep.expected.includes('setup-ts-deep-modules'), true);
 
   // Success path via createCommandRunner passes env, timeout 120_000, stdio inherit, and Windows/POSIX shims.
@@ -87,7 +102,7 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
     runner: posixRunner,
   });
   assert.equal(okRes.dryRun, false);
-  assert.equal(okRes.expected.length, 13);
+  assert.equal(okRes.expected.length, CORE_SKILLS.length + 1);
   assert.equal(posixCalls.length, 1);
   assert.equal(posixCalls[0].cmd, 'npx');
   assert.equal(posixCalls[0].opts.shell, false);
@@ -357,12 +372,17 @@ test('patchAndVerifySkills is transactional across real and virtual fsImpl handl
 
     const implFile = path.join(gemHome, 'config', 'skills', 'implement', 'SKILL.md');
     fs.writeFileSync(implFile, '---\nname: implement\ndisable-model-invocation: true\n---\n', 'utf8');
-    fs.rmSync(path.join(gemHome, 'config', 'skills', 'to-spec'), { recursive: true, force: true });
+    fs.rmSync(path.join(gemHome, 'config', 'skills', 'tdd'), { recursive: true, force: true });
+    // Optional skill absent on disk is ignored, but present & unpatched IS flagged.
+    const optFile = path.join(gemHome, 'config', 'skills', 'to-spec', 'SKILL.md');
+    fs.mkdirSync(path.dirname(optFile), { recursive: true });
+    fs.writeFileSync(optFile, '---\nname: to-spec\ndisable-model-invocation: true\n---\n', 'utf8');
     const unhealthy = auditUpstreamSkills({ env: { GEMINI_HOME: gemHome } });
     assert.equal(unhealthy.healthy, false);
     assert.deepEqual(unhealthy.issues, [
-      { skill: 'to-spec', status: 'missing' },
       { skill: 'implement', status: 'unpatched', file: implFile },
+      { skill: 'tdd', status: 'missing' },
+      { skill: 'to-spec', status: 'unpatched', file: optFile },
     ]);
 
     const unreadableAudit = auditUpstreamSkills({

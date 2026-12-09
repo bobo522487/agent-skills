@@ -429,7 +429,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
           ['validate', 'skills', 'uninstall', 'install', 'enable', 'agy-fast']
         );
 
-        for (const skill of AUTO_INVOKE_SKILLS) {
+        for (const skill of CORE_SKILLS.filter((s) => AUTO_INVOKE_SKILLS.includes(s))) {
           const skillPath = path.join(freshGemHome, 'config', 'skills', skill, 'SKILL.md');
           assert.equal(hasFrontmatterKey(fs.readFileSync(skillPath, 'utf8'), 'disable-model-invocation'), false);
         }

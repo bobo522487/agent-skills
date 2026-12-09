@@ -7,9 +7,11 @@ import { copyDir, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { resolveHostHome } from '../../core/lib/host-paths.mjs';
 import { createCommandRunner } from '../../core/lib/process-runner.mjs';
 import {
+  AUTO_INVOKE_SKILLS,
   auditUpstreamSkills,
   installUpstreamSkills,
   patchAndVerifySkills,
+  resolveRequestedSkills,
 } from '../upstream-skills.mjs';
 
 const INSTALL_TIMEOUT_MS = 120_000;
@@ -83,6 +85,8 @@ export function assembleAntigravityBundle(repoRoot, destDir) {
 export function installAntigravityHost(
   repoRoot,
   {
+    withPlanning = false,
+    withExtras = false,
     withDeepModules = false,
     withFast = false,
     dryRun = false,
@@ -105,14 +109,18 @@ export function installAntigravityHost(
       throw new Error(`agy plugin validate --strict failed:\n${validate.summary}`);
     }
 
+    const requestedSkills = resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
     installUpstreamSkills({
       targetAgent: 'antigravity',
+      withPlanning,
+      withExtras,
       withDeepModules,
       dryRun: false,
       env,
       runner: run,
     });
-    patchAndVerifySkills({ env, dryRun: false });
+    const autoInvokeToPatch = requestedSkills.filter((skill) => AUTO_INVOKE_SKILLS.includes(skill));
+    patchAndVerifySkills({ skillNames: autoInvokeToPatch, env, dryRun: false });
 
     const existingDir = getAntigravityPluginCandidates('sdd-forge', env).find((dir) =>
       fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))

@@ -1,13 +1,17 @@
 // Gemini Skills host adapter: deterministic sdd-forge skill bundle assembly (.mjs -> .js ESM conversion),
-// delegation of upstream CORE_SKILLS lifecycle to cli/upstream-skills.mjs, and doctor diagnostics.
+// delegation of tiered upstream skill lifecycle to cli/upstream-skills.mjs, and doctor diagnostics.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CORE_SKILLS, TEMPLATE_DOCS } from '../../core/contract.mjs';
+import { TEMPLATE_DOCS } from '../../core/contract.mjs';
 import { atomicReplaceDir, copyDir } from '../../core/lib/fs-atomic.mjs';
 import { resolveHostHome } from '../../core/lib/host-paths.mjs';
-import { auditUpstreamSkills, installUpstreamSkillsFromGit } from '../upstream-skills.mjs';
+import {
+  auditUpstreamSkills,
+  installUpstreamSkillsFromGit,
+  resolveRequestedSkills,
+} from '../upstream-skills.mjs';
 
 const SKILL_NAME = 'sdd-forge';
 const CORE_SCRIPT_FILES = Object.freeze([
@@ -141,6 +145,9 @@ export function assembleGeminiSkillBundle(repoRoot, destDir) {
 export function installGeminiHost(
   repoRoot,
   {
+    withPlanning = false,
+    withExtras = false,
+    withDeepModules = false,
     dryRun = false,
     env = process.env,
     spawn,
@@ -153,12 +160,16 @@ export function installGeminiHost(
 ) {
   const skillsRoot = resolveGeminiSkillsRoot(env);
   const targetDir = resolveGeminiSkillDir(env);
+  const requestedSkills = skipUpstream
+    ? []
+    : resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
+
   if (dryRun) {
     return {
       host: 'gemini',
       targetDir,
       skillsRoot,
-      upstreamSkills: skipUpstream ? [] : [...CORE_SKILLS],
+      upstreamSkills: requestedSkills,
       dryRun: true,
     };
   }
@@ -174,6 +185,7 @@ export function installGeminiHost(
   const installedUpstreamSkills = skipUpstream
     ? []
     : installUpstreamSkillsFromGit(skillsRoot, {
+        skillNames: requestedSkills,
         upstreamSourceDir,
         upstreamRef,
         transformSkillDir: transformGeminiUpstreamSkill,

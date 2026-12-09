@@ -18,7 +18,7 @@
 宿主运行时提供的原生调度、浏览器实测与会话管理原语（如 Antigravity 的 `/browser`、`/rewind`、`/compact`，或 DSH 的 `ctx.subagents` 与 `agent.inject()`），负责调度、真机验证与上下文管理，不拥有仓库业务产物。
 
 ## 协议技能（Protocol Skill）
-通过 `SKILL.md` 安装的方法论技能（精选原版 `mattpocock/skills` 与 `shared/skills/review-router`），负责产出与验收持久化工程资产；`disable-model-invocation` 的移除只作用于安装副本。
+通过 `SKILL.md` 安装的方法论技能（默认仅装 5 项最小闭环 `CORE_SKILLS` 与 `shared/skills/review-router`，规划链 `--with-planning` 与独立工具 `--with-extras` 按需加装，清单真源见 `core/contract.mjs`）；`disable-model-invocation` 的移除只作用于安装副本。
 
 ## 物理门禁（Physical Gate）
 能触发编译或 CI 红灯的确定性约束（静态类型、Lint、`dependency-cruiser`、自动化测试），优先级严格高于自然语言提醒。

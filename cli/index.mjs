@@ -17,7 +17,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
-  '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--upstream-ref <ref>] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
+  '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--upstream-ref <ref>] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
   '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>] [--check-update]\n' +
   '  sdd-forge --version | --help\n';
 
@@ -97,6 +97,8 @@ const COMMANDS = {
       host: { type: 'string' },
       profile: { type: 'string' },
       'upstream-ref': { type: 'string' },
+      'with-planning': { type: 'boolean', default: false },
+      'with-extras': { type: 'boolean', default: false },
       'with-deep-modules': { type: 'boolean', default: false },
       'with-fast': { type: 'boolean', default: false },
       init: { type: 'boolean', default: false },
@@ -121,6 +123,8 @@ const COMMANDS = {
         host,
         profile,
         upstreamRef,
+        withPlanning: Boolean(values['with-planning']),
+        withExtras: Boolean(values['with-extras']),
         withDeepModules: Boolean(values['with-deep-modules']),
         withFast: Boolean(values['with-fast']),
         init,
