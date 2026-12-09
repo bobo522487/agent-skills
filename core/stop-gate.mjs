@@ -4,7 +4,7 @@
 
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { execFileAsync, resolvePlatformCommand } from './lib/process-runner.mjs';
+import { execFileAsync } from './lib/process-runner.mjs';
 import { readWorkingTreeSnapshot } from './lib/git-status.mjs';
 
 const DEFAULT_MAX_CONTINUES = 2;
@@ -219,17 +219,16 @@ function finalizeFailureResult({
   };
 }
 
-function defaultCommandRunner({ execBin, args, cwd }) {
-  return execFileAsync(execBin, args, {
+function defaultCommandRunner({ bin, args, cwd }) {
+  return execFileAsync(bin, args, {
     cwd,
     timeout: DEFAULT_COMMAND_TIMEOUT_MS,
   });
 }
 
 async function runGateStep(spec, cwd, commandRunner) {
-  const { execCommand: execBin } = resolvePlatformCommand(spec.bin);
   try {
-    const res = await commandRunner({ bin: spec.bin, execBin, args: spec.args, cwd, label: spec.label });
+    const res = await commandRunner({ bin: spec.bin, args: spec.args, cwd, label: spec.label });
     if (res && typeof res === 'object') return res;
     return { status: 1, stdout: '', stderr: '', error: new Error('commandRunner returned empty result') };
   } catch (error) {

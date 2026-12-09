@@ -1,9 +1,9 @@
 // Unified process execution module: single Windows shim table, async execFileAsync for core
-// (git-status, stop-gate), and sync createCommandRunner/runCommand for CLI host adapters.
+// (git-status, stop-gate), and sync createCommandRunner for CLI host adapters.
 
 import { execFile, spawnSync } from 'node:child_process';
 
-export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
+const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
 const WINDOWS_CMD_SHIMS = new Set(['agy', 'dsh', 'npx', 'npm', 'pnpm', 'yarn']);
 
@@ -11,7 +11,7 @@ function resolvePositiveNumber(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-export function resolvePlatformCommand(command, { platform = process.platform, shell } = {}) {
+function resolvePlatformCommand(command, { platform = process.platform, shell } = {}) {
   const explicitShell = typeof shell === 'boolean' ? shell : undefined;
   if (platform === 'win32') {
     if (/\.(cmd|bat)$/i.test(command)) {
@@ -182,9 +182,3 @@ export function createCommandRunner({
   };
 }
 
-/** Run a single external command using the unified runner defaults. */
-export function runCommand(command, args = [], options = {}) {
-  const safeOptions = options && typeof options === 'object' ? options : {};
-  const { spawn = spawnSync, platform = process.platform, ...runOptions } = safeOptions;
-  return createCommandRunner({ spawn, platform })(command, args, runOptions);
-}

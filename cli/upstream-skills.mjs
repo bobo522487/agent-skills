@@ -15,13 +15,13 @@ import {
 } from '../core/contract.mjs';
 import { hasFrontmatterKey, removeFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { atomicReplaceDir, resolveHostHome, safeRemove } from '../core/lib/fs-atomic.mjs';
-import { createCommandRunner, runCommand } from '../core/lib/process-runner.mjs';
+import { createCommandRunner } from '../core/lib/process-runner.mjs';
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
 const OPTIONAL_SKILLS = Object.freeze([...PLANNING_SKILLS, ...EXTRA_SKILLS]);
 
 /** Resolve ordered, deduplicated upstream skill list from install tier flags. */
-export function resolveRequestedSkills({
+function resolveRequestedSkills({
   withPlanning = false,
   withExtras = false,
   withDeepModules = false,
@@ -101,7 +101,7 @@ function copyUpstreamSkillDir(srcDir, destDir, { stripDisableAutoInvoke = false 
 }
 
 /** Resolve candidate SKILL.md paths across supported host skill directories without leaking host HOME under isolated env. */
-export function getSkillCandidateFiles(skillName, env = process.env) {
+function getSkillCandidateFiles(skillName, env = process.env) {
   if (typeof skillName !== 'string' || !skillName.trim()) return [];
   const home = resolveHostHome(env);
   return [
@@ -124,7 +124,9 @@ export function installUpstreamSkills({
   dryRun = false,
   env = process.env,
   timeoutMs = UPSTREAM_INSTALL_TIMEOUT_MS,
-  runner = runCommand,
+  runner = createCommandRunner(),
+  getCandidates,
+  fsImpl = fs,
 } = {}) {
   const expected = resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
   const flags = expected.map((skill) => `--skill=${skill}`);
@@ -148,7 +150,17 @@ export function installUpstreamSkills({
       `Failed to install upstream skills (${UPSTREAM_REPO}) for agent "${targetAgent}"${res?.summary ? `: ${res.summary}` : ''}`
     );
   }
-  return { expected, dryRun: false };
+
+  const autoInvokeToPatch = expected.filter((skill) => AUTO_INVOKE_SKILLS.includes(skill));
+  const patched = patchAndVerifySkills({
+    skillNames: autoInvokeToPatch,
+    env,
+    ...(typeof getCandidates === 'function' ? { getCandidates } : {}),
+    dryRun: false,
+    fsImpl,
+  });
+
+  return { expected, patched, dryRun: false };
 }
 
 /**
@@ -159,7 +171,11 @@ export function installUpstreamSkills({
 export function installUpstreamSkillsFromGit(
   skillsRoot,
   {
-    skillNames = CORE_SKILLS,
+    skillNames,
+    withPlanning = false,
+    withExtras = false,
+    withDeepModules = false,
+    dryRun = false,
     autoInvokeSkills = AUTO_INVOKE_SKILLS,
     upstreamSourceDir,
     upstreamRef = UPSTREAM_REF,
@@ -171,6 +187,14 @@ export function installUpstreamSkillsFromGit(
     rmSync = fs.rmSync,
   } = {}
 ) {
+  const resolvedSkillNames = Array.isArray(skillNames)
+    ? skillNames
+    : resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
+
+  if (dryRun) {
+    return [...resolvedSkillNames];
+  }
+
   let cloneTmpDir = null;
   let sourceRepoDir = upstreamSourceDir;
 
@@ -205,7 +229,7 @@ export function installUpstreamSkillsFromGit(
     // Phase 1: pre-validate every required upstream skill exists before mutating destination dirs.
     const planned = [];
     const missing = [];
-    for (const skill of skillNames) {
+    for (const skill of resolvedSkillNames) {
       const srcDir = findUpstreamSkillDir(sourceRepoDir, skill);
       if (!srcDir) {
         missing.push(skill);
@@ -250,7 +274,7 @@ export function installUpstreamSkillsFromGit(
 }
 
 /** Transactionally strip disable-model-invocation, verify writes, and roll back via the same fs handle on failure. */
-export function patchAndVerifySkills({
+function patchAndVerifySkills({
   skillNames = AUTO_INVOKE_SKILLS,
   env = process.env,
   getCandidates = (skill) => getSkillCandidateFiles(skill, env),

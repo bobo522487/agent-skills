@@ -8,7 +8,7 @@ import { computeReviewScope } from '../../core/review-scope.mjs';
 import { createMemoryStateStore, evaluateStopGate } from '../../core/stop-gate.mjs';
 
 export const name = 'sdd-forge';
-export const MAX_SESSION_STORES = 64;
+const MAX_SESSION_STORES = 64;
 
 function getService(ctx, serviceName) {
   if (!ctx) return undefined;
@@ -31,11 +31,7 @@ function withOptionalService(ctx, serviceName, fn) {
   if (svc) fn(svc, ctx);
 }
 
-export function formatWorkspaceInjection(cwd) {
-  return formatWorkspaceNotice(inspectWorkspace(cwd));
-}
-
-export async function buildReviewPlan(
+async function buildReviewPlan(
   cwd,
   { hasReadOnlySubagents = false, withDiff = true, maxDiffLines = 600 } = {}
 ) {
@@ -53,7 +49,7 @@ export async function buildReviewPlan(
   };
 }
 
-export function createBoundedSessionStores(maxEntries = MAX_SESSION_STORES) {
+function createBoundedSessionStores(maxEntries = MAX_SESSION_STORES) {
   const stores = new Map();
   return {
     get size() {
@@ -99,7 +95,7 @@ export function apply(ctx, config = {}) {
 
   withOptionalService(ctx, 'agent', (agent) => {
     if (typeof agent.inject !== 'function') return;
-    const msg = formatWorkspaceInjection(resolveCwd());
+    const msg = formatWorkspaceNotice(inspectWorkspace(resolveCwd()));
     if (msg) agent.inject(msg);
   });
 

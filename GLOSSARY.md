@@ -33,7 +33,7 @@
 安装期通过 `core/lib/frontmatter.mjs` 对上游技能副本执行的结构化 Frontmatter 变换（移除 `disable-model-invocation` 字段）并附带写后断言（断言失败即中止安装）；上游源文件保持零分叉。
 
 ## 正交底层加速层（Orthogonal Fast Layer）
-独立仓库、独立安装、独立升级的确定性执行加速组件（当前为 `INK-Q/agy-fast`）。由 `adapters/antigravity/lib/paths.mjs` 在运行时探测并向内核传入 `bypassReason`，内核自身不包含任何加速层硬编码。
+独立仓库、独立安装、独立升级的确定性执行加速组件（当前为 `INK-Q/agy-fast`）。由 `adapters/antigravity/lib/runtime.mjs` 在运行时探测并向内核传入 `bypassReason`，内核自身不包含任何加速层硬编码。
 
 ## 浏览器纯文本隔离（Browser Text-Only Isolation）
 `/browser` 的截图与页面快照留在内置 `browser` 子代理的独立上下文；回到主编码会话的只能是 `文件:行号 | 选择器 | 修复点` 纯文本表格。
@@ -60,7 +60,7 @@
 会话启动时仅读取本地缓存给出新版本提示、绝不阻塞会话启动且绝不静默修改本地文件的通知机制。
 
 ## 单一真源（Single Source of Truth）
-同一条规则、事实或决策只允许一处完整表述，其余位置只留指向该处的指针，禁止复述正文。本仓库真源映射：工作协议与流程＝`shared/rules/AGENTS.md`；按需流程＝`shared/skills/review-router/SKILL.md`；技能清单＝`core/contract.mjs`；路由阈值与复杂度＝`core/review-scope.mjs` 的 `ROUTE_THRESHOLDS` 与 `computeReviewScope`；钩子注册＝`adapters/antigravity/hooks.json`（DSH 见 `adapters/dsh/index.mjs`）；发布状态＝`adapters/antigravity/.antigravity-plugin/plugin.json` 与 GitHub Release；历史决策＝`docs/adr/`（不可变）。判据：改一条规则只需改一处；同一命题在两处以上出现完整表述即判为文档漂移。
+同一条规则、事实或决策只允许一处完整表述，其余位置只留指向该处的指针，禁止复述正文。本仓库真源映射：工作协议与流程＝`shared/rules/AGENTS.md`；按需流程＝`shared/skills/review-router/SKILL.md`；技能清单＝`core/contract.mjs`；路由阈值＝`core/contract.mjs` 的 `ROUTE_THRESHOLDS`，复杂度计算＝`core/review-scope.mjs` 的 `computeReviewScope`；钩子注册＝`adapters/antigravity/hooks.json`（DSH 见 `adapters/dsh/index.mjs`）；发布状态＝`adapters/antigravity/.antigravity-plugin/plugin.json` 与 GitHub Release；历史决策＝`docs/adr/`（不可变）。判据：改一条规则只需改一处；同一命题在两处以上出现完整表述即判为文档漂移。
 
 ## 文档漂移（Documentation Drift）
 代码、脚本或配置已变而描述它的文档未同步，或同一规则在多份文档里出现互斥口径。裁决原则是代码即真相：以 `core/`、`cli/`、`adapters/` 下的代码与 manifest 为准，文档向代码对齐；ADR 属历史记录，不改写已 Accepted 的正文，只在状态行或「后续修订」段追加取代指针。反模式：每错补一条规则（应改为档案化）、重复同一句强调（制造漂移）、愿望式规则（应下沉为门禁或钩子）。
