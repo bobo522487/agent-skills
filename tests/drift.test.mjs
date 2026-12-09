@@ -118,3 +118,13 @@ test('always-resident shared/rules/AGENTS.md stays within context budget (<=60 l
   assert.ok(lines <= 60, `AGENTS.md has ${lines} lines (budget: <=60)`);
   assert.ok(buf.byteLength <= 8192, `AGENTS.md is ${buf.byteLength} bytes (budget: <=8192)`);
 });
+
+test('shared/skills/sdd/SKILL.md exists with valid sdd frontmatter and AGENTS.md references /sdd within budget', () => {
+  const sddSkillPath = path.join(REPO_ROOT, 'shared', 'skills', 'sdd', 'SKILL.md');
+  assert.equal(fs.existsSync(sddSkillPath), true, 'shared/skills/sdd/SKILL.md must exist');
+  const sddSkill = fs.readFileSync(sddSkillPath, 'utf8');
+  assert.match(sddSkill, /^---[\s\S]*\bname:\s*sdd\b[\s\S]*---/);
+
+  const agents = fs.readFileSync(path.join(REPO_ROOT, 'shared', 'rules', 'AGENTS.md'), 'utf8');
+  assert.ok(agents.includes('/sdd'), 'AGENTS.md should document /sdd unified entry');
+});
