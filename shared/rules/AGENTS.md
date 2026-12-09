@@ -9,6 +9,7 @@
 ## 2. 极简人类界面：只记两类入口
 - **极小微调**：恰好 1 文件、≤1 hunk、不改契约/行为、不碰高危路径（DB 迁移 / 鉴权 / API 契约 / 敏感文件 / CI）；直接改完跑局部快测，不启动流程技能。
 - **动脑需求**：唯一双入口 `/grill-with-docs` → `/implement`。
+  - **盘问触发边界**：仅当涉及**状态机迁移、并发竞态、高危路径或跨模块契约变更**，或业务边界/异常四态尚不明确时，先走 `/grill-with-docs` 对抗式盘问（列反例、竞态、边界迁移，确认前不写码，结论沉淀回契约/`GLOSSARY.md`/`docs/adr/`）；边界完全清晰、无上述风险的常规改动可直接进入 `/implement` 走原地 TDD 与 `review-scope` 兜底。
   - `/grill-with-docs` 隐式触发：先读 `docs/architecture.md` 与 `GLOSSARY.md`；只问业务边界与异常四态，技术事实自己查；确认前不写码；结论沉淀到 `GLOSSARY.md` / `docs/adr/`。
   - 人工闸门只有一个：用户明确说「开工 / 可以」。之后才进入 `/implement`。
   - 新业务边界或异常四态发生变化，必须回到 `/grill-with-docs`，不在 `/implement` 内自行假设。
@@ -20,7 +21,8 @@
 3. **D3 异常 / UI 收尾**：返修满 2 轮仍 FAIL → `/rewind` 或人工拍板；前端 UI → 内置 `browser` 子代理（`/browser`）实测，**直接返回 `文件:行号 | 选择器 | 修复点` 纯文本表格，严禁把截图或快照带回主会话**；PASS 且有返工提示 → `/retro` 内部沉淀（机械规则进门禁，判断类进 `docs/coding-standards.md`）。
 
 ## 4. 写后验证（零每步阻塞）
-- 默认：仅在 `Stop` 钩子自动执行一次 `lint:boundaries`（如仓库已声明，自动匹配 `pnpm`/`yarn`/`bun`/`npm`），失败时返回 `decision=continue`；无每步 `PostToolUse` 阻塞。
+- 默认：仅在 `Stop` 钩子自动执行一次门禁校验，失败时返回 `decision=continue`；无每步 `PostToolUse` 阻塞。
+  - 门禁解析顺序：优先读取仓库 `.sdd-forge.json` 的 `gate` 数组或 `package.json` 的 `sddForge.gate` 数组（按序 fail-fast 执行，支持任意语言仓库）；未配置时回退到 `package.json` 的 `lint:boundaries`（自动匹配 `pnpm`/`yarn`/`bun`/`npm`）。
 - 检测到已安装 `agy-fast` 时：`Stop` 钩子自动放行，编辑验证走 `apply_edits(verify: "npm run lint:boundaries")` 同轮内联执行。
 - `SessionStart` 以跨平台 fail-open Node 脚本尽快注入工作区文档与 `.scratch/` 索引。
 

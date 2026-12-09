@@ -1,5 +1,6 @@
 // Host-agnostic async stop boundary gate (single track for both CLI hooks and long-lived hosts like DSH).
-// Zero host-specific path probing; accepts injected stateStore, turnPhase, bypassReason, and commandRunner.
+// Supports configurable fail-fast multi-command gates (.sdd-forge.json or package.json#sddForge.gate)
+// with fallback to package.json scripts["lint:boundaries"].
 
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -68,6 +69,41 @@ async function fileExists(targetPath) {
   }
 }
 
+async function readJsonFile(filePath) {
+  try {
+    const parsed = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeGateEntry(entry) {
+  if (Array.isArray(entry) && entry.length > 0 && entry.every((part) => typeof part === 'string')) {
+    const bin = entry[0].trim();
+    if (!bin) return null;
+    const args = entry.slice(1);
+    return { bin, args, label: [bin, ...args].join(' ') };
+  }
+  if (entry && typeof entry === 'object' && typeof entry.bin === 'string' && entry.bin.trim()) {
+    const bin = entry.bin.trim();
+    const args = Array.isArray(entry.args)
+      ? entry.args.filter((part) => typeof part === 'string')
+      : [];
+    const label =
+      typeof entry.label === 'string' && entry.label.trim()
+        ? entry.label.trim()
+        : [bin, ...args].join(' ');
+    return { bin, args, label };
+  }
+  return null;
+}
+
+function parseGateSpecs(rawGate) {
+  if (!Array.isArray(rawGate)) return [];
+  return rawGate.map(normalizeGateEntry).filter(Boolean);
+}
+
 async function detectRunner(ws, pkg) {
   const pmField = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
   if (pmField in RUNNER_SPECS) return RUNNER_SPECS[pmField];
@@ -78,18 +114,29 @@ async function detectRunner(ws, pkg) {
   return RUNNER_SPECS.npm;
 }
 
-async function readBoundaryPackage(cwd) {
-  const pkgPath = path.join(cwd, 'package.json');
-  let pkg;
-  try {
-    pkg = JSON.parse(await fsp.readFile(pkgPath, 'utf8'));
-  } catch {
+async function resolveGatePlan(cwd) {
+  const repoConfig = await readJsonFile(path.join(cwd, '.sdd-forge.json'));
+  const repoGate = parseGateSpecs(repoConfig?.gate);
+  if (repoGate.length > 0) {
+    return { ok: true, specs: repoGate };
+  }
+
+  const pkg = await readJsonFile(path.join(cwd, 'package.json'));
+  if (!pkg) {
     return { ok: false, reason: 'no-package-json' };
   }
+
+  const pkgGate = parseGateSpecs(pkg?.sddForge?.gate);
+  if (pkgGate.length > 0) {
+    return { ok: true, specs: pkgGate };
+  }
+
   if (!pkg?.scripts || typeof pkg.scripts['lint:boundaries'] !== 'string') {
     return { ok: false, reason: 'no-lint-boundaries-script' };
   }
-  return { ok: true, pkg };
+
+  const runner = await detectRunner(cwd, pkg);
+  return { ok: true, specs: [{ ...runner, label: 'lint:boundaries' }] };
 }
 
 function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, turnPhase, maxContinues }) {
@@ -116,7 +163,21 @@ function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, turnPhas
   return { done: false, effectiveCount, contentHash };
 }
 
-function finalizeRunnerResult({ res, bin, stateStore, turnPhase, effectiveCount, maxContinues, contentHash }) {
+function formatStepLabel(bin, label) {
+  if (!label || label === 'lint:boundaries') return `${bin} lint:boundaries`;
+  return label;
+}
+
+function finalizeFailureResult({
+  res,
+  bin,
+  label,
+  stateStore,
+  turnPhase,
+  effectiveCount,
+  maxContinues,
+  contentHash,
+}) {
   if (res.error) {
     const errorMessage =
       typeof res.error === 'string'
@@ -130,11 +191,6 @@ function finalizeRunnerResult({ res, bin, stateStore, turnPhase, effectiveCount,
     };
   }
 
-  if (res.status === 0) {
-    stateStore.clear();
-    return { decision: 'allow', reason: 'passed', runner: bin, contentHash };
-  }
-
   if (!stateStore.stateful && turnPhase === 'hook-retry') {
     return { decision: 'allow', reason: 'stateless-retry-guard', runner: bin, contentHash };
   }
@@ -142,11 +198,12 @@ function finalizeRunnerResult({ res, bin, stateStore, turnPhase, effectiveCount,
   const nextCount = effectiveCount + 1;
   stateStore.set({ count: nextCount, contentHash });
 
+  const stepName = formatStepLabel(bin, label);
   const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
   const excerpt = combined.split(/\r?\n/).slice(0, 30).join('\n');
   const message = excerpt
-    ? `[SDD Forge] ${bin} lint:boundaries 未通过（第 ${nextCount}/${maxContinues} 次拦截，请修复后重跑；满 ${maxContinues} 轮仍失败请停止盲修并建议 /rewind）：\n${excerpt}`
-    : `[SDD Forge] ${bin} lint:boundaries 未通过（第 ${nextCount}/${maxContinues} 次拦截，请修复后重跑）。`;
+    ? `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，请修复后重跑；满 ${maxContinues} 轮仍失败请停止盲修并建议 /rewind）：\n${excerpt}`
+    : `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，请修复后重跑）。`;
 
   return {
     decision: 'continue',
@@ -166,6 +223,17 @@ function defaultCommandRunner({ execBin, args, cwd }) {
   });
 }
 
+async function runGateStep(spec, cwd, commandRunner) {
+  const execBin = resolveExecBin(spec.bin);
+  try {
+    const res = await commandRunner({ bin: spec.bin, execBin, args: spec.args, cwd, label: spec.label });
+    if (res && typeof res === 'object') return res;
+    return { status: 1, stdout: '', stderr: '', error: new Error('commandRunner returned empty result') };
+  } catch (error) {
+    return { status: 1, stdout: '', stderr: '', error };
+  }
+}
+
 export async function evaluateStopGate({
   cwd,
   stateStore,
@@ -180,9 +248,9 @@ export async function evaluateStopGate({
   }
 
   // O(1) short-circuit before scanning git status / diff / SHA-256.
-  const pkgCheck = await readBoundaryPackage(cwd);
-  if (!pkgCheck.ok) {
-    return { decision: 'allow', reason: pkgCheck.reason };
+  const gatePlan = await resolveGatePlan(cwd);
+  if (!gatePlan.ok) {
+    return { decision: 'allow', reason: gatePlan.reason };
   }
 
   const effectiveStore = resolveStateStore(stateStore);
@@ -201,25 +269,24 @@ export async function evaluateStopGate({
   });
   if (gate.done) return gate.result;
 
-  const { bin, args } = await detectRunner(cwd, pkgCheck.pkg);
-  const execBin = resolveExecBin(bin);
-  let res;
-  try {
-    res = await commandRunner({ bin, execBin, args, cwd });
-  } catch (error) {
-    res = { status: 1, stdout: '', stderr: '', error };
-  }
-  if (!res || typeof res !== 'object') {
-    res = { status: 1, stdout: '', stderr: '', error: new Error('commandRunner returned empty result') };
+  let lastBin = gatePlan.specs[0].bin;
+  for (const spec of gatePlan.specs) {
+    lastBin = spec.bin;
+    const res = await runGateStep(spec, cwd, commandRunner);
+    if (res.error || res.status !== 0) {
+      return finalizeFailureResult({
+        res,
+        bin: spec.bin,
+        label: spec.label,
+        stateStore: effectiveStore,
+        turnPhase: phase,
+        effectiveCount: gate.effectiveCount,
+        maxContinues: effectiveMaxContinues,
+        contentHash: gate.contentHash,
+      });
+    }
   }
 
-  return finalizeRunnerResult({
-    res,
-    bin,
-    stateStore: effectiveStore,
-    turnPhase: phase,
-    effectiveCount: gate.effectiveCount,
-    maxContinues: effectiveMaxContinues,
-    contentHash: gate.contentHash,
-  });
+  effectiveStore.clear();
+  return { decision: 'allow', reason: 'passed', runner: lastBin, contentHash: gate.contentHash };
 }
