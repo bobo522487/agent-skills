@@ -9,7 +9,7 @@ import { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REPO } from '../core/contract
 import { hasFrontmatterKey, removeFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { atomicReplaceDir, safeRemove } from '../core/lib/fs-atomic.mjs';
 import { resolveHostHome } from '../core/lib/host-paths.mjs';
-import { createCommandRunner, runCommand } from './lib/command-runner.mjs';
+import { createCommandRunner, runCommand } from '../core/lib/process-runner.mjs';
 
 export { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REPO, resolveHostHome };
 

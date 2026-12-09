@@ -5,9 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CORE_SKILLS, TEMPLATE_DOCS } from '../../core/contract.mjs';
-import { atomicReplaceDir } from '../../core/lib/fs-atomic.mjs';
+import { atomicReplaceDir, copyDir } from '../../core/lib/fs-atomic.mjs';
 import { resolveHostHome } from '../../core/lib/host-paths.mjs';
-import { copyDir } from '../lib/staging.mjs';
 import { auditUpstreamSkills, installUpstreamSkillsFromGit } from '../upstream-skills.mjs';
 
 const SKILL_NAME = 'sdd-forge';

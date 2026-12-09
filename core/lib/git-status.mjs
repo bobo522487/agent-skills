@@ -1,7 +1,7 @@
 // Deep working-tree snapshot module: owns async Git execution, status parsing, file classification,
 // numstat/diff aggregation, untracked text/binary/size guards, and workspace content fingerprinting.
 
-import { execFileAsync } from './exec-async.mjs';
+import { execFileAsync } from './process-runner.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';

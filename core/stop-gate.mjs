@@ -4,7 +4,7 @@
 
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { execFileAsync, resolveExecBin } from './lib/exec-async.mjs';
+import { execFileAsync, resolvePlatformCommand } from './lib/process-runner.mjs';
 import { readWorkingTreeSnapshot } from './lib/git-status.mjs';
 
 const DEFAULT_MAX_CONTINUES = 2;
@@ -223,12 +223,11 @@ function defaultCommandRunner({ execBin, args, cwd }) {
   return execFileAsync(execBin, args, {
     cwd,
     timeout: DEFAULT_COMMAND_TIMEOUT_MS,
-    shell: process.platform === 'win32',
   });
 }
 
 async function runGateStep(spec, cwd, commandRunner) {
-  const execBin = resolveExecBin(spec.bin);
+  const { execCommand: execBin } = resolvePlatformCommand(spec.bin);
   try {
     const res = await commandRunner({ bin: spec.bin, execBin, args: spec.args, cwd, label: spec.label });
     if (res && typeof res === 'object') return res;

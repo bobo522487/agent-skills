@@ -1,4 +1,5 @@
-// Atomic filesystem primitives: best-effort cleanup, atomic file writes, and transactional directory replacement.
+// Atomic filesystem primitives: best-effort cleanup, recursive directory copy, atomic file writes,
+// and transactional directory replacement.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +10,19 @@ export function safeRemove(targetPath, { rmSync = fs.rmSync } = {}) {
     rmSync(targetPath, { recursive: true, force: true });
   } catch {
     // Best-effort cleanup; never mask primary or rollback errors.
+  }
+}
+
+export function copyDir(src, dest) {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const s = path.join(src, entry.name);
+    const d = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDir(s, d);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(s, d);
+    }
   }
 }
 

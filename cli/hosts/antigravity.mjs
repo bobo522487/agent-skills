@@ -3,10 +3,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { safeRemove } from '../../core/lib/fs-atomic.mjs';
+import { copyDir, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { getAntigravityPluginCandidates } from '../../core/lib/host-paths.mjs';
-import { createCommandRunner } from '../lib/command-runner.mjs';
-import { copyDir } from '../lib/staging.mjs';
+import { createCommandRunner } from '../../core/lib/process-runner.mjs';
 import {
   auditUpstreamSkills,
   installUpstreamSkills,
