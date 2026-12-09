@@ -11,6 +11,8 @@ import {
   AUTO_INVOKE_SKILLS,
   CORE_DOCS,
   CORE_SKILLS,
+  EXTRA_SKILLS,
+  PLANNING_SKILLS,
   ROUTE_THRESHOLDS,
   TEMPLATE_DOCS,
   UPSTREAM_REF,
@@ -95,13 +97,24 @@ test('core/contract.mjs is the single source of truth and core/lib/host-paths.mj
   assert.equal(docContract.TEMPLATE_DOCS, TEMPLATE_DOCS);
   assert.equal(docContract.CORE_DOCS, CORE_DOCS);
   assert.equal(upstreamSkills.CORE_SKILLS, CORE_SKILLS);
+  assert.equal(upstreamSkills.PLANNING_SKILLS, PLANNING_SKILLS);
+  assert.equal(upstreamSkills.EXTRA_SKILLS, EXTRA_SKILLS);
   assert.equal(upstreamSkills.AUTO_INVOKE_SKILLS, AUTO_INVOKE_SKILLS);
   assert.equal(upstreamSkills.UPSTREAM_REF, UPSTREAM_REF);
   assert.match(UPSTREAM_REF, /^[0-9a-f]{40}$/, 'UPSTREAM_REF must be pinned to a full 40-char commit SHA');
   assert.deepEqual(Object.keys(hostPaths), ['resolveHostHome']);
 
+  const allCatalogSkills = [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS];
+  assert.equal(
+    new Set(allCatalogSkills).size,
+    allCatalogSkills.length,
+    'CORE_SKILLS, PLANNING_SKILLS, and EXTRA_SKILLS must be pairwise disjoint'
+  );
   for (const skill of AUTO_INVOKE_SKILLS) {
-    assert.ok(CORE_SKILLS.includes(skill), `AUTO_INVOKE_SKILLS entry "${skill}" must belong to CORE_SKILLS`);
+    assert.ok(
+      allCatalogSkills.includes(skill),
+      `AUTO_INVOKE_SKILLS entry "${skill}" must belong to the upstream skill catalog`
+    );
   }
 });
 

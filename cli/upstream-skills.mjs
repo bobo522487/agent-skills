@@ -1,6 +1,6 @@
-// Deep upstream skill lifecycle module: host skill path resolution, multi-transport installation
-// (npx skills for Antigravity, two-phase pinned git fetch for Gemini), transactional frontmatter
-// patching with rollback, and unified CORE_SKILLS health diagnostics.
+// Deep upstream skill lifecycle module: tiered skill resolution, host skill path resolution,
+// multi-transport installation (npx skills for Antigravity, two-phase pinned git fetch for Gemini),
+// transactional frontmatter patching with rollback, and unified health diagnostics.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,6 +8,8 @@ import path from 'node:path';
 import {
   AUTO_INVOKE_SKILLS,
   CORE_SKILLS,
+  EXTRA_SKILLS,
+  PLANNING_SKILLS,
   UPSTREAM_REF,
   UPSTREAM_REPO,
 } from '../core/contract.mjs';
@@ -16,9 +18,31 @@ import { atomicReplaceDir, safeRemove } from '../core/lib/fs-atomic.mjs';
 import { resolveHostHome } from '../core/lib/host-paths.mjs';
 import { createCommandRunner, runCommand } from '../core/lib/process-runner.mjs';
 
-export { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REF, UPSTREAM_REPO, resolveHostHome };
+export {
+  AUTO_INVOKE_SKILLS,
+  CORE_SKILLS,
+  EXTRA_SKILLS,
+  PLANNING_SKILLS,
+  UPSTREAM_REF,
+  UPSTREAM_REPO,
+  resolveHostHome,
+};
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
+const OPTIONAL_SKILLS = Object.freeze([...PLANNING_SKILLS, ...EXTRA_SKILLS]);
+
+/** Resolve ordered, deduplicated upstream skill list from install tier flags. */
+export function resolveRequestedSkills({
+  withPlanning = false,
+  withExtras = false,
+  withDeepModules = false,
+} = {}) {
+  const requested = [...CORE_SKILLS];
+  if (withPlanning) requested.push(...PLANNING_SKILLS);
+  if (withExtras) requested.push(...EXTRA_SKILLS);
+  if (withDeepModules) requested.push('setup-ts-deep-modules');
+  return [...new Set(requested)];
+}
 
 function resolveFsHandle(fsImpl = fs, { requireWrite = false } = {}) {
   if (!fsImpl || typeof fsImpl !== 'object') {
@@ -105,14 +129,15 @@ export function getSkillCandidateFiles(skillName, env = process.env) {
 /** Install upstream skills via npx skills CLI with explicit timeout and env propagation. */
 export function installUpstreamSkills({
   targetAgent = 'antigravity',
+  withPlanning = false,
+  withExtras = false,
   withDeepModules = false,
   dryRun = false,
   env = process.env,
   timeoutMs = UPSTREAM_INSTALL_TIMEOUT_MS,
   runner = runCommand,
 } = {}) {
-  const expected = [...CORE_SKILLS];
-  if (withDeepModules) expected.push('setup-ts-deep-modules');
+  const expected = resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
   const flags = expected.map((skill) => `--skill=${skill}`);
 
   if (dryRun) {
@@ -307,11 +332,14 @@ export function patchAndVerifySkills({
 }
 
 /**
- * Audit installed upstream skills across CORE_SKILLS (existence + readability), check
- * disable-model-invocation stripping on AUTO_INVOKE_SKILLS, and run optional host-specific validation.
+ * Audit installed upstream skills:
+ * - Required `skillNames` (default `CORE_SKILLS`) must exist, be readable, and pass validation/auto-invoke checks.
+ * - Optional `optionalSkillNames` (default `PLANNING_SKILLS + EXTRA_SKILLS`) are checked when present on disk,
+ *   and silently skipped when absent.
  */
 export function auditUpstreamSkills({
   skillNames = CORE_SKILLS,
+  optionalSkillNames = OPTIONAL_SKILLS,
   autoInvokeSkills = AUTO_INVOKE_SKILLS,
   env = process.env,
   getCandidates = (skill) => getSkillCandidateFiles(skill, env),
@@ -323,12 +351,12 @@ export function auditUpstreamSkills({
   const issues = [];
   const seenFiles = new Set();
 
-  for (const skill of skillNames) {
+  const inspectSkill = (skill, { required }) => {
     const candidates = getCandidates(skill);
     const existing = candidates.filter((file) => io.existsSync(file));
     if (existing.length === 0) {
-      issues.push({ skill, status: 'missing' });
-      continue;
+      if (required) issues.push({ skill, status: 'missing' });
+      return;
     }
     for (const file of existing) {
       if (seenFiles.has(file)) continue;
@@ -354,6 +382,15 @@ export function auditUpstreamSkills({
         });
       }
     }
+  };
+
+  const requiredSet = new Set(skillNames);
+  for (const skill of skillNames) {
+    inspectSkill(skill, { required: true });
+  }
+  for (const skill of optionalSkillNames) {
+    if (requiredSet.has(skill)) continue;
+    inspectSkill(skill, { required: false });
   }
 
   return {

@@ -1,5 +1,5 @@
 // Single machine-readable source of truth for SDD Forge constants:
-// routing thresholds, static engineering doc templates, and upstream skill catalogs.
+// routing thresholds, static engineering doc templates, and tiered upstream skill catalogs.
 
 export const ROUTE_THRESHOLDS = Object.freeze({
   singleAxisMax: 3,
@@ -20,18 +20,27 @@ export const CORE_DOCS = Object.freeze([
 export const UPSTREAM_REPO = 'mattpocock/skills';
 export const UPSTREAM_REF = '9169c92c5e536f285f006f878095963b4afc675e';
 
+// Default minimal closed-loop protocol skills: Dual Entry + direct runtime dependencies.
 export const CORE_SKILLS = Object.freeze([
-  'setup-matt-pocock-skills',
   'grill-with-docs',
-  'to-spec',
-  'to-tickets',
+  'domain-modeling',
   'implement',
   'tdd',
-  'diagnosing-bugs',
-  'retro',
-  'domain-modeling',
   'codebase-design',
+]);
+
+// Optional heavy planning chain (--with-planning): issue-tracker specs and tracer-bullet tickets.
+export const PLANNING_SKILLS = Object.freeze([
+  'setup-matt-pocock-skills',
+  'to-spec',
+  'to-tickets',
+]);
+
+// Optional standalone engineering tools (--with-extras): debugging, architecture deepening, and retro.
+export const EXTRA_SKILLS = Object.freeze([
+  'diagnosing-bugs',
   'improve-codebase-architecture',
+  'retro',
   'writing-for-agents',
 ]);
 
