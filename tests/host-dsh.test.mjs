@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as dshMod from '../cli/hosts/dsh.mjs';
-import { dshAdapter, installDshHost } from '../cli/hosts/dsh.mjs';
+import { dshAdapter } from '../cli/hosts/dsh.mjs';
 import * as fsAtomicMod from '../core/lib/fs-atomic.mjs';
 import { createCommandRunner } from '../core/lib/process-runner.mjs';
 
@@ -39,7 +39,7 @@ test('installDshHost stages a valid DSH bundle, handles symlinked plugin dirs, a
     return { status: 0, stdout: '', stderr: '' };
   };
   try {
-    const res = installDshHost(REPO_ROOT, { env, profile: 'probe', spawn });
+    const res = dshAdapter.install(REPO_ROOT, { env, profile: 'probe', spawn });
     assert.equal(res.installed, true);
     assert.equal(res.registered, true);
     assert.equal(res.profile, 'probe');
@@ -125,7 +125,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
     let spawnCalled = false;
     assert.throws(
       () =>
-        installDshHost(REPO_ROOT, {
+        dshAdapter.install(REPO_ROOT, {
           env,
           profile: 'probe',
           renameSync: (src, dest) => {
@@ -154,7 +154,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
     // 2. Atomic upgrade replaces stale files cleanly and passes unified runner options.
     fs.writeFileSync(path.join(target, 'stale.txt'), 'old', 'utf8');
     const seenCalls = [];
-    const okRes = installDshHost(REPO_ROOT, {
+    const okRes = dshAdapter.install(REPO_ROOT, {
       env,
       profile: 'probe',
       spawn: (cmd, args, opts) => {
@@ -188,7 +188,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
     // 3. Unified runner error classification for dsh: ENOENT, ETIMEDOUT, non-zero exit.
     assert.throws(
       () =>
-        installDshHost(REPO_ROOT, {
+        dshAdapter.install(REPO_ROOT, {
           env,
           profile: 'probe',
           spawn: () => ({
@@ -204,7 +204,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
 
     assert.throws(
       () =>
-        installDshHost(REPO_ROOT, {
+        dshAdapter.install(REPO_ROOT, {
           env,
           profile: 'probe',
           spawn: () => ({
@@ -220,7 +220,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
 
     assert.throws(
       () =>
-        installDshHost(REPO_ROOT, {
+        dshAdapter.install(REPO_ROOT, {
           env,
           profile: 'probe',
           spawn: () => ({ status: 1, stdout: '', stderr: 'pnpm install failed' }),
@@ -243,7 +243,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
         const finallyRmDirsA = [];
         assert.throws(
           () =>
-            installDshHost(REPO_ROOT, {
+            dshAdapter.install(REPO_ROOT, {
               env: { DSH_PLUGINS_DIR: cleanRootA, DSH_HOME: home },
               profile: 'probe',
               renameSync: (src, dest) => {
@@ -287,7 +287,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
         const finallyRmDirsB = [];
         assert.throws(
           () =>
-            installDshHost(REPO_ROOT, {
+            dshAdapter.install(REPO_ROOT, {
               env: { DSH_PLUGINS_DIR: cleanRootB, DSH_HOME: home },
               profile: 'probe',
               renameSync: (src, dest) => {

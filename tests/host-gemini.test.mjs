@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { doctorGeminiHost, geminiAdapter, installGeminiHost } from '../cli/hosts/gemini.mjs';
+import { geminiAdapter } from '../cli/hosts/gemini.mjs';
 import { AUTO_INVOKE_SKILLS, CORE_SKILLS, EXTRA_SKILLS, PLANNING_SKILLS, installUpstreamSkillsFromGit } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
@@ -34,15 +34,15 @@ test('geminiAdapter installs sdd-forge + minimal CORE_SKILLS atomically, support
     fs.mkdirSync(grillingDir, { recursive: true });
     fs.writeFileSync(path.join(grillingDir, 'SKILL.md'), '---\nname: grilling\n---\n# Grilling\n', 'utf8');
 
-    const dry = installGeminiHost(REPO_ROOT, { dryRun: true, env });
+    const dry = geminiAdapter.install(REPO_ROOT, { dryRun: true, env });
     assert.equal(dry.host, 'gemini');
     assert.equal(dry.dryRun, true);
     assert.deepEqual(dry.upstreamSkills, [...CORE_SKILLS]);
-    const dryWithTiers = installGeminiHost(REPO_ROOT, { dryRun: true, env, withPlanning: true, withExtras: true });
+    const dryWithTiers = geminiAdapter.install(REPO_ROOT, { dryRun: true, env, withPlanning: true, withExtras: true });
     assert.deepEqual(dryWithTiers.upstreamSkills, [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS]);
     assert.equal(fs.existsSync(dry.targetDir), false);
 
-    const beforeDoc = doctorGeminiHost(env);
+    const beforeDoc = geminiAdapter.doctor(env);
     assert.equal(beforeDoc.skillInstalled, false);
     assert.equal(beforeDoc.upstreamSkillsInstalled, false);
     assert.equal(beforeDoc.healthy, false);
@@ -95,7 +95,7 @@ test('geminiAdapter installs sdd-forge + minimal CORE_SKILLS atomically, support
       'utf8'
     );
     fs.writeFileSync(path.join(res.targetDir, 'scripts', 'leak.mjs'), 'export {};\n', 'utf8');
-    const brokenDoc = doctorGeminiHost(env);
+    const brokenDoc = geminiAdapter.doctor(env);
     assert.equal(brokenDoc.skillInstalled, false);
     assert.equal(brokenDoc.upstreamSkillsInstalled, false);
     assert.equal(brokenDoc.healthy, false);

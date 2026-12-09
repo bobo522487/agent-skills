@@ -4,25 +4,34 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { antigravityAdapter, assembleAntigravityBundle, installAntigravityHost } from '../cli/hosts/antigravity.mjs';
+import { antigravityAdapter } from '../cli/hosts/antigravity.mjs';
 import { AUTO_INVOKE_SKILLS, CORE_SKILLS } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import * as fsAtomicMod from '../core/lib/fs-atomic.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('assembleAntigravityBundle creates self-contained plugin bundle with valid hooks.json', () => {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-bundle-'));
-  try {
-    assembleAntigravityBundle(REPO_ROOT, out);
-    assert.equal(fs.existsSync(path.join(out, '.antigravity-plugin', 'plugin.json')), true);
-    assert.equal(fs.existsSync(path.join(out, 'hooks.json')), true);
-    assert.equal(fs.existsSync(path.join(out, 'core', 'stop-gate.mjs')), true);
-    assert.equal(fs.existsSync(path.join(out, 'rules', 'AGENTS.md')), true);
-    assert.equal(fs.existsSync(path.join(out, 'adapters', 'dsh')), false);
-  } finally {
-    fs.rmSync(out, { recursive: true, force: true });
-  }
+test('antigravityAdapter.install assembles a self-contained plugin bundle with valid hooks.json before strict validation', () => {
+  let inspected = false;
+  assert.throws(
+    () =>
+      antigravityAdapter.install(REPO_ROOT, {
+        spawn: (cmd, args) => {
+          assert.match(cmd, /^agy(\.cmd)?$/i);
+          assert.deepEqual(args.slice(0, 3), ['plugin', 'validate', '--strict']);
+          const out = args[3];
+          assert.equal(fs.existsSync(path.join(out, '.antigravity-plugin', 'plugin.json')), true);
+          assert.equal(fs.existsSync(path.join(out, 'hooks.json')), true);
+          assert.equal(fs.existsSync(path.join(out, 'core', 'stop-gate.mjs')), true);
+          assert.equal(fs.existsSync(path.join(out, 'rules', 'AGENTS.md')), true);
+          assert.equal(fs.existsSync(path.join(out, 'adapters', 'dsh')), false);
+          inspected = true;
+          return { status: 1, stdout: '', stderr: 'stop-after-bundle-inspection' };
+        },
+      }),
+    /stop-after-bundle-inspection/
+  );
+  assert.equal(inspected, true);
 });
 
 function seedAutoInvokeSkills(gemHome, { unpatched = true } = {}) {
@@ -54,7 +63,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
     const validateFailCalls = [];
     assert.throws(
       () =>
-        installAntigravityHost(REPO_ROOT, {
+        antigravityAdapter.install(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
           spawn: (cmd, args) => {
             validateFailCalls.push({ cmd, args });
@@ -71,7 +80,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
     const upstreamFailCalls = [];
     assert.throws(
       () =>
-        installAntigravityHost(REPO_ROOT, {
+        antigravityAdapter.install(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
           spawn: (cmd, args) => {
             upstreamFailCalls.push({ cmd, args });
@@ -88,7 +97,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
     const upstreamTimeoutCalls = [];
     assert.throws(
       () =>
-        installAntigravityHost(REPO_ROOT, {
+        antigravityAdapter.install(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
           spawn: (cmd, args) => {
             upstreamTimeoutCalls.push({ cmd, args });
@@ -113,7 +122,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
     const missingSkillCalls = [];
     assert.throws(
       () =>
-        installAntigravityHost(REPO_ROOT, {
+        antigravityAdapter.install(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
           spawn: (cmd, args) => {
             missingSkillCalls.push({ cmd, args });
@@ -141,7 +150,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
 
     assert.throws(
       () =>
-        installAntigravityHost(REPO_ROOT, {
+        antigravityAdapter.install(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
           spawn: spawnFailInstall,
         }),
@@ -154,7 +163,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
     // 4. Enable failure must NOT silently report installed: true.
     assert.throws(
       () =>
-        installAntigravityHost(REPO_ROOT, {
+        antigravityAdapter.install(REPO_ROOT, {
           env: { GEMINI_HOME: gemHome },
           spawn: (_cmd, args) => {
             if (args.includes('skills@latest')) {
@@ -191,7 +200,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
       let backupPluginSeen = false;
       assert.throws(
         () =>
-          installAntigravityHost(REPO_ROOT, {
+          antigravityAdapter.install(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
             spawn: (cmd, args, opts) => {
               calls.push({ cmd, args, opts });
@@ -238,7 +247,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
       let enableCalls = 0;
       assert.throws(
         () =>
-          installAntigravityHost(REPO_ROOT, {
+          antigravityAdapter.install(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
             spawn: (_cmd, args) => {
               if (args.includes('skills@latest')) {
@@ -278,7 +287,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
       const seenTempDirs = new Set();
       assert.throws(
         () =>
-          installAntigravityHost(REPO_ROOT, {
+          antigravityAdapter.install(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
             spawn: (_cmd, args) => {
               if (args.includes('skills@latest')) {
@@ -310,7 +319,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
       const seenTempDirs = new Set();
       assert.throws(
         () =>
-          installAntigravityHost(REPO_ROOT, {
+          antigravityAdapter.install(REPO_ROOT, {
             env: { GEMINI_HOME: gemHome },
             spawn: (_cmd, args) => {
               if (args.includes('skills@latest')) {
@@ -342,7 +351,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
       try {
         assert.throws(
           () =>
-            installAntigravityHost(REPO_ROOT, {
+            antigravityAdapter.install(REPO_ROOT, {
               env: { GEMINI_HOME: emptyGemHome },
               spawn: (cmd, args) => {
                 calls.push([cmd, ...args]);
@@ -381,7 +390,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
       const calls = [];
       let legacyCallbackCalled = false;
       try {
-        const res = installAntigravityHost(REPO_ROOT, {
+        const res = antigravityAdapter.install(REPO_ROOT, {
           env: customEnv,
           withFast: true,
           skipUpstream: true,

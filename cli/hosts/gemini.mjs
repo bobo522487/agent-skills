@@ -47,11 +47,11 @@ Run an adversarial requirements and design interview before writing code, while 
 3. Do not write implementation code until the user explicitly confirms the resolved design.
 `;
 
-export function resolveGeminiSkillsRoot(env = process.env) {
+function resolveGeminiSkillsRoot(env = process.env) {
   return env?.GEMINI_SKILLS_DIR || path.join(resolveHostHome(env) || os.homedir(), '.gemini', 'skills');
 }
 
-export function resolveGeminiSkillDir(env = process.env) {
+function resolveGeminiSkillDir(env = process.env) {
   return path.join(resolveGeminiSkillsRoot(env), SKILL_NAME);
 }
 
@@ -98,7 +98,7 @@ function transformGeminiUpstreamSkill({ skill, tmpDir, findUpstreamSkillDir }) {
   fs.writeFileSync(path.join(tmpDir, 'SKILL.md'), GRILL_WITH_DOCS_SELF_CONTAINED_SKILL, 'utf8');
 }
 
-export function assembleGeminiSkillBundle(repoRoot, destDir) {
+function assembleGeminiSkillBundle(repoRoot, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
 
   // 1. Entry SKILL.md
@@ -142,7 +142,7 @@ export function assembleGeminiSkillBundle(repoRoot, destDir) {
   return destDir;
 }
 
-export function installGeminiHost(
+function installGeminiHost(
   repoRoot,
   {
     withPlanning = false,
@@ -205,7 +205,7 @@ export function installGeminiHost(
   };
 }
 
-export function doctorGeminiHost(env = process.env) {
+function doctorGeminiHost(env = process.env) {
   const skillsRoot = resolveGeminiSkillsRoot(env);
   const targetDir = resolveGeminiSkillDir(env);
   const requiredFiles = [

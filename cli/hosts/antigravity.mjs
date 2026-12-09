@@ -67,7 +67,7 @@ function rollbackAndThrow({ run, env, stepLabel, failure, backupDir, cleanupNewI
   throw new Error(`${stepLabel} failed (${failure.summary}); previous sdd-forge installation restored`);
 }
 
-export function assembleAntigravityBundle(repoRoot, destDir) {
+function assembleAntigravityBundle(repoRoot, destDir) {
   const agyDir = path.join(repoRoot, 'adapters', 'antigravity');
   const sharedDir = path.join(repoRoot, 'shared');
   const coreDir = path.join(repoRoot, 'core');
@@ -82,7 +82,7 @@ export function assembleAntigravityBundle(repoRoot, destDir) {
   return destDir;
 }
 
-export function installAntigravityHost(
+function installAntigravityHost(
   repoRoot,
   {
     withPlanning = false,
@@ -177,7 +177,7 @@ export function installAntigravityHost(
   }
 }
 
-export function doctorAntigravityHost(env = process.env) {
+function doctorAntigravityHost(env = process.env) {
   const pluginDir = getAntigravityPluginCandidates('sdd-forge', env).find((dir) =>
     fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
   );
