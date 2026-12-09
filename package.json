@@ -1,7 +1,7 @@
 {
   "name": "sdd-forge",
   "version": "0.8.0",
-  "description": "Kernel-decoupled SDD workflow for Antigravity and DeepSeek Harness (DSH): deterministic core, thin host adapters, physically read-only dual-axis review, and zero-dep CLI.",
+  "description": "Kernel-decoupled SDD workflow for Antigravity, DeepSeek Harness (DSH), and Gemini: deterministic core, thin host adapters, physically read-only dual-axis review, and zero-dep CLI.",
   "type": "module",
   "bin": {
     "sdd-forge": "./cli/index.mjs"
@@ -31,7 +31,6 @@
     "core",
     "adapters",
     "shared",
-    "docs",
     "README.md",
     "GLOSSARY.md",
     "cordis.patch.yml",

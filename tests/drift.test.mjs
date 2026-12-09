@@ -7,8 +7,16 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as upstreamSkills from '../cli/upstream-skills.mjs';
-import { AUTO_INVOKE_SKILLS, CORE_DOCS, CORE_SKILLS, ROUTE_THRESHOLDS, TEMPLATE_DOCS } from '../core/contract.mjs';
+import {
+  AUTO_INVOKE_SKILLS,
+  CORE_DOCS,
+  CORE_SKILLS,
+  ROUTE_THRESHOLDS,
+  TEMPLATE_DOCS,
+  UPSTREAM_REF,
+} from '../core/contract.mjs';
 import * as docContract from '../core/doc-contract.mjs';
+import * as hostPaths from '../core/lib/host-paths.mjs';
 import * as reviewScope from '../core/review-scope.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,7 +56,7 @@ test('every .mjs path referenced in shared/rules and shared/skills exists in rep
   }
 });
 
-test('package.json version matches Antigravity plugin.json version and LICENSE exists', () => {
+test('package.json version matches Antigravity plugin.json, excludes docs from npm files, and LICENSE exists', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const plugin = JSON.parse(
     fs.readFileSync(
@@ -57,6 +65,8 @@ test('package.json version matches Antigravity plugin.json version and LICENSE e
     )
   );
   assert.equal(pkg.version, plugin.version, 'package.json and plugin.json versions must stay in sync');
+  assert.equal(pkg.files.includes('docs'), false, 'package.json files must not pack local docs/');
+  assert.match(pkg.description, /Gemini/i, 'package.json description should mention Gemini host');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, 'LICENSE')), true, 'LICENSE file must exist');
 });
 
@@ -80,12 +90,15 @@ test('README auto-invoke skill count matches cli/upstream-skills.mjs', () => {
   );
 });
 
-test('core/contract.mjs is the single source of truth across core and CLI modules', () => {
+test('core/contract.mjs is the single source of truth and core/lib/host-paths.mjs stays host-neutral', () => {
   assert.equal(reviewScope.ROUTE_THRESHOLDS, ROUTE_THRESHOLDS);
   assert.equal(docContract.TEMPLATE_DOCS, TEMPLATE_DOCS);
   assert.equal(docContract.CORE_DOCS, CORE_DOCS);
   assert.equal(upstreamSkills.CORE_SKILLS, CORE_SKILLS);
   assert.equal(upstreamSkills.AUTO_INVOKE_SKILLS, AUTO_INVOKE_SKILLS);
+  assert.equal(upstreamSkills.UPSTREAM_REF, UPSTREAM_REF);
+  assert.match(UPSTREAM_REF, /^[0-9a-f]{40}$/, 'UPSTREAM_REF must be pinned to a full 40-char commit SHA');
+  assert.deepEqual(Object.keys(hostPaths), ['resolveHostHome']);
 
   for (const skill of AUTO_INVOKE_SKILLS) {
     assert.ok(CORE_SKILLS.includes(skill), `AUTO_INVOKE_SKILLS entry "${skill}" must belong to CORE_SKILLS`);

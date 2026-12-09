@@ -18,6 +18,7 @@ export const CORE_DOCS = Object.freeze([
 ]);
 
 export const UPSTREAM_REPO = 'mattpocock/skills';
+export const UPSTREAM_REF = '9169c92c5e536f285f006f878095963b4afc675e';
 
 export const CORE_SKILLS = Object.freeze([
   'setup-matt-pocock-skills',

@@ -18,6 +18,7 @@ import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
   AUTO_INVOKE_SKILLS,
   CORE_SKILLS,
+  UPSTREAM_REF,
   UPSTREAM_REPO,
   auditUpstreamSkills,
   getSkillCandidateFiles,
@@ -54,6 +55,7 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
   assert.deepEqual(Object.keys(upstreamSkillsMod).sort(), [
     'AUTO_INVOKE_SKILLS',
     'CORE_SKILLS',
+    'UPSTREAM_REF',
     'UPSTREAM_REPO',
     'auditUpstreamSkills',
     'getSkillCandidateFiles',
@@ -1813,5 +1815,70 @@ test('geminiAdapter installs sdd-forge + all 12 upstream CORE_SKILLS atomically 
   } finally {
     fs.rmSync(skillsRoot, { recursive: true, force: true });
     fs.rmSync(fakeUpstream, { recursive: true, force: true });
+  }
+});
+
+test('installUpstreamSkillsFromGit pins fetch to UPSTREAM_REF by default and honors --upstream-ref override', () => {
+  const parsedDefault = parseCliArgs(['install', '--host', 'gemini']);
+  assert.equal(parsedDefault.opts.upstreamRef, undefined);
+  const parsedCustom = parseCliArgs(['install', '--host', 'gemini', '--upstream-ref', 'main']);
+  assert.equal(parsedCustom.opts.upstreamRef, 'main');
+  assert.throws(() => parseCliArgs(['install', '--upstream-ref', '--dry-run']), CliUsageError);
+  assert.throws(() => parseCliArgs(['install', '--upstream-ref=']), /Missing value for --upstream-ref/);
+
+  const skillsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-pin-ref-'));
+  try {
+    const calls = [];
+    const fakeSpawn = (cmd, args) => {
+      calls.push({ cmd, args });
+      if (args[2] === 'checkout') {
+        const repoDir = args[1];
+        for (const skill of CORE_SKILLS) {
+          const dir = path.join(repoDir, 'skills', 'engineering', skill);
+          fs.mkdirSync(dir, { recursive: true });
+          fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${skill}\n---\n`, 'utf8');
+        }
+      }
+      return { status: 0, stdout: '', stderr: '' };
+    };
+
+    installUpstreamSkillsFromGit(skillsRoot, { spawn: fakeSpawn });
+    assert.equal(calls.length, 4);
+    assert.equal(calls[0].cmd, 'git');
+    assert.deepEqual(calls[0].args.slice(0, 2), ['init', '-q']);
+    assert.deepEqual(calls[2].args.slice(2), ['fetch', '--depth', '1', 'origin', UPSTREAM_REF]);
+    assert.deepEqual(calls[3].args.slice(2), ['checkout', '--quiet', 'FETCH_HEAD']);
+
+    const overrideCalls = [];
+    installUpstreamSkillsFromGit(skillsRoot, {
+      upstreamRef: 'main',
+      spawn: (cmd, args) => {
+        overrideCalls.push({ cmd, args });
+        if (args[2] === 'checkout') {
+          const repoDir = args[1];
+          for (const skill of CORE_SKILLS) {
+            const dir = path.join(repoDir, 'skills', 'engineering', skill);
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${skill}\n---\n`, 'utf8');
+          }
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    });
+    assert.deepEqual(overrideCalls[2].args.slice(2), ['fetch', '--depth', '1', 'origin', 'main']);
+
+    assert.throws(
+      () =>
+        installUpstreamSkillsFromGit(skillsRoot, {
+          upstreamRef: 'nonexistent-ref',
+          spawn: (cmd, args) =>
+            args[2] === 'fetch'
+              ? { status: 128, stdout: '', stderr: 'fatal: could not find ref' }
+              : { status: 0, stdout: '', stderr: '' },
+        }),
+      /Failed to fetch upstream skills from mattpocock\/skills@nonexistent-ref/
+    );
+  } finally {
+    fs.rmSync(skillsRoot, { recursive: true, force: true });
   }
 });
