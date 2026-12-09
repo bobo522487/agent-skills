@@ -16,8 +16,9 @@ import {
   readWorkingTreeSnapshot,
   resolveRepoRoot,
 } from '../core/lib/git-status.mjs';
+import { CORE_DOCS, TEMPLATE_DOCS } from '../core/contract.mjs';
 import * as docContractMod from '../core/doc-contract.mjs';
-import { CORE_DOCS, TEMPLATE_DOCS, inspectWorkspace, scaffoldDocs } from '../core/doc-contract.mjs';
+import { buildWorkspaceNotice, scaffoldDocs } from '../core/doc-contract.mjs';
 import * as reviewScopeMod from '../core/review-scope.mjs';
 import { computeReviewScope } from '../core/review-scope.mjs';
 import * as stopGateMod from '../core/stop-gate.mjs';
@@ -57,10 +58,7 @@ test('module export surfaces stay minimal and isEffectiveCodeChange filters lock
     'computeReviewScope',
   ]);
   assert.deepEqual(Object.keys(docContractMod).sort(), [
-    'CORE_DOCS',
-    'TEMPLATE_DOCS',
-    'formatWorkspaceNotice',
-    'inspectWorkspace',
+    'buildWorkspaceNotice',
     'scaffoldDocs',
   ]);
   assert.deepEqual(Object.keys(stopGateMod).sort(), [
@@ -711,10 +709,13 @@ test('doc-contract derives CORE_DOCS from TEMPLATE_DOCS and scaffolds idempotent
   const dir = makeTempGitRepo({ withCommit: false });
   const tplDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'shared', 'templates');
   try {
+    assert.equal(buildWorkspaceNotice(dir), '');
     const r1 = await scaffoldDocs(dir, tplDir);
     assert.equal(r1.actions.filter((a) => a.status === 'add').length, TEMPLATE_DOCS.length);
-    const idx = inspectWorkspace(dir);
-    assert.equal(idx.docs.length, TEMPLATE_DOCS.length);
+    const notice = buildWorkspaceNotice(dir);
+    for (const name of TEMPLATE_DOCS) {
+      assert.ok(notice.includes(`docs/${name}`), `notice must include docs/${name}`);
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

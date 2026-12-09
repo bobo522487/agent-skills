@@ -6,8 +6,6 @@ import path from 'node:path';
 import { CORE_DOCS, TEMPLATE_DOCS } from './contract.mjs';
 import { resolveRepoRoot } from './lib/git-status.mjs';
 
-export { CORE_DOCS, TEMPLATE_DOCS };
-
 function countScratchAssets(ws) {
   const scratchDir = path.join(ws, '.scratch');
   let entries;
@@ -54,7 +52,7 @@ function countScratchAssets(ws) {
   return { specs, tickets };
 }
 
-export function inspectWorkspace(ws) {
+function inspectWorkspace(ws) {
   if (!ws) return { docs: [], scratchSpecs: 0, scratchTickets: 0, summaryItems: [] };
 
   const docs = [];
@@ -79,7 +77,8 @@ export function inspectWorkspace(ws) {
   };
 }
 
-export function formatWorkspaceNotice(index, { reviewScopeScript = '' } = {}) {
+export function buildWorkspaceNotice(ws, { reviewScopeScript = '' } = {}) {
+  const index = inspectWorkspace(ws);
   if (!index?.summaryItems?.length) return '';
   const suffix = reviewScopeScript ? `审查范围脚本：${reviewScopeScript}` : '';
   return (

@@ -16,7 +16,6 @@ import {
   TEMPLATE_DOCS,
   UPSTREAM_REF,
 } from '../core/contract.mjs';
-import * as docContract from '../core/doc-contract.mjs';
 import * as fsAtomic from '../core/lib/fs-atomic.mjs';
 import * as reviewScope from '../core/review-scope.mjs';
 
@@ -93,8 +92,7 @@ test('README auto-invoke skill count matches core/contract.mjs', () => {
 
 test('core/contract.mjs is the single source of truth and core/lib/fs-atomic.mjs owns host-neutral resolveHostHome', () => {
   assert.equal(reviewScope.ROUTE_THRESHOLDS, ROUTE_THRESHOLDS);
-  assert.equal(docContract.TEMPLATE_DOCS, TEMPLATE_DOCS);
-  assert.equal(docContract.CORE_DOCS, CORE_DOCS);
+  assert.deepEqual(CORE_DOCS, [...TEMPLATE_DOCS.map((name) => `docs/${name}`), 'GLOSSARY.md']);
   assert.match(UPSTREAM_REF, /^[0-9a-f]{40}$/, 'UPSTREAM_REF must be pinned to a full 40-char commit SHA');
   assert.equal(fs.existsSync(path.join(REPO_ROOT, 'core', 'lib', 'host-paths.mjs')), false);
   assert.equal(typeof fsAtomic.resolveHostHome, 'function');
