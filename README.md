@@ -1,19 +1,20 @@
 # bobo522487/agent-skills (`sdd-forge`)
 
-> 内核与宿主机解耦的 SDD 工作流：零依赖纯 ESM 确定性内核（`core/`）+ 一等三宿主适配器（Antigravity / DeepSeek Harness / Gemini）+ 极简双入口（`/grill-with-docs` → `/implement`）+ 物理只读双轴审查。
+> 内核与宿主机解耦的 SDD 工作流：零依赖纯 ESM 确定性内核（`core/`）+ 六宿主一等适配器（Antigravity / DSH / Gemini / Claude Code / Cursor / Codex）+ 极简双入口（`/grill-with-docs` → `/implement`）+ 物理只读双轴审查。
 
 ## 30 秒安装 / 升级（纯 Node CLI，零第三方依赖）
 
 前置：`node >= 20`、`git`（安装 Antigravity 时另需 `agy` CLI；安装 DSH 时需 `dsh` 与 `pnpm` CLI）。
 
 ```bash
-# 零参数自动探测本机已安装宿主（Antigravity / DSH / Gemini）并安装
+# 零参数自动探测本机已安装宿主（Antigravity / DSH / Gemini / Claude Code / Cursor / Codex）并安装
 npx github:bobo522487/agent-skills install
 
 # 也可显式指定单一宿主或全部宿主（支持 --profile 指定 DSH profile）
 npx github:bobo522487/agent-skills install --host antigravity
 npx github:bobo522487/agent-skills install --host dsh --profile web
 npx github:bobo522487/agent-skills install --host gemini
+npx github:bobo522487/agent-skills install --host claude   # 或 --host cursor / --host codex
 npx github:bobo522487/agent-skills install --host all --init
 
 # 仅在当前 Git 仓库补齐 3 份工程文档模板，并自动探测技术栈生成 .sdd-forge.json 门禁（存在即跳过）

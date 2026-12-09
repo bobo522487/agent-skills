@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 import * as envProbeMod from '../cli/hosts/env-probe.mjs';
 import { antigravityAdapter } from '../cli/hosts/antigravity.mjs';
 import { dshAdapter } from '../cli/hosts/dsh.mjs';
+import { claudeAdapter } from '../cli/hosts/claude.mjs';
+import { codexAdapter } from '../cli/hosts/codex.mjs';
+import { cursorAdapter } from '../cli/hosts/cursor.mjs';
 import { geminiAdapter } from '../cli/hosts/gemini.mjs';
+import * as skillHostMod from '../cli/hosts/skill-host.mjs';
 import { CliUsageError, detectAvailableHosts, parseCliArgs } from '../cli/index.mjs';
 import { auditUpstreamSkills } from '../cli/upstream-skills.mjs';
 import { AUTO_INVOKE_SKILLS, CORE_SKILLS } from '../core/contract.mjs';
@@ -317,6 +321,58 @@ test('doctor --fix repairs unpatched upstream skills and broken Gemini bundle of
     // Verify auditUpstreamSkills without fix still returns exact 2-key shape.
     const plainAudit = auditUpstreamSkills({ env: { GEMINI_HOME: agyHome } });
     assert.deepEqual(Object.keys(plainAudit).sort(), ['healthy', 'issues']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('skill-host factory powers claude, cursor, and codex adapters with detect, install, doctor --fix, and uninstall', () => {
+  assert.deepEqual(Object.keys(skillHostMod), ['createSkillHostAdapter']);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-mainstream-hosts-'));
+  try {
+    const fakeHome = path.join(tmp, 'home');
+    fs.mkdirSync(path.join(fakeHome, '.claude'), { recursive: true });
+    fs.mkdirSync(path.join(fakeHome, '.cursor'), { recursive: true });
+    fs.mkdirSync(path.join(fakeHome, '.codex'), { recursive: true });
+
+    const detected = detectAvailableHosts({ HOME: fakeHome, USERPROFILE: fakeHome });
+    assert.deepEqual(
+      detected.map((d) => [d.adapter.name, d.probe.reason]),
+      [
+        ['claude', 'config-dir'],
+        ['cursor', 'config-dir'],
+        ['codex', 'config-dir'],
+      ]
+    );
+
+    const cases = [
+      { adapter: claudeAdapter, env: { CLAUDE_CONFIG_DIR: path.join(tmp, 'claude-cfg') }, expectedRoot: path.join(tmp, 'claude-cfg', 'skills') },
+      { adapter: cursorAdapter, env: { CURSOR_SKILLS_DIR: path.join(tmp, 'cursor-skills') }, expectedRoot: path.join(tmp, 'cursor-skills') },
+      { adapter: codexAdapter, env: { CODEX_HOME: path.join(tmp, 'codex-home') }, expectedRoot: path.join(tmp, 'codex-home', 'skills') },
+    ];
+
+    for (const { adapter, env, expectedRoot } of cases) {
+      const installed = adapter.install(REPO_ROOT, { env, skipUpstream: true });
+      assert.equal(installed.host, adapter.name);
+      assert.equal(installed.installed, true);
+      assert.equal(installed.skillsRoot, expectedRoot);
+      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd-forge', 'SKILL.md')), true);
+      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd-forge', 'scripts', 'review-scope.js')), true);
+
+      // Remove SKILL.md and verify doctor --fix repairs the bundle offline.
+      fs.rmSync(path.join(expectedRoot, 'sdd-forge', 'SKILL.md'));
+      assert.equal(adapter.doctor(env).skillInstalled, false);
+      const fixed = adapter.doctor(env, { fix: true, repoRoot: REPO_ROOT });
+      assert.equal(fixed.skillInstalled, true);
+      assert.equal(fixed.fixed.some((f) => f.target === 'sdd-forge' && f.status === 'rebuilt'), true);
+
+      // Uninstall removes sdd-forge cleanly.
+      const removed = adapter.uninstall({ env });
+      assert.equal(removed.uninstalled, true);
+      assert.equal(removed.wasInstalled, true);
+      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd-forge')), false);
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
