@@ -2,10 +2,12 @@
 // transactional frontmatter patching with rollback, and health diagnostics.
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { hasFrontmatterKey, removeFrontmatterKey } from '../core/lib/frontmatter.mjs';
+import { resolveHostHome } from '../core/lib/host-paths.mjs';
 import { runCommand } from './lib/command-runner.mjs';
+
+export { resolveHostHome };
 
 export const UPSTREAM_REPO = 'mattpocock/skills';
 
@@ -34,20 +36,6 @@ export const AUTO_INVOKE_SKILLS = [
 ];
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
-
-/** Resolve host home directory while keeping isolated non-process env objects from leaking os.homedir(). */
-export function resolveHostHome(env = process.env) {
-  if (!env || typeof env !== 'object') return '';
-  const explicitHome =
-    process.platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
-  if (explicitHome) return explicitHome;
-  if (env !== process.env) return '';
-  try {
-    return os.homedir();
-  } catch {
-    return '';
-  }
-}
 
 function resolveFsHandle(fsImpl = fs, { requireWrite = false } = {}) {
   if (!fsImpl || typeof fsImpl !== 'object') {

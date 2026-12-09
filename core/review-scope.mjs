@@ -39,21 +39,21 @@ export function tokenizePath(filePath) {
 }
 
 const HIGH_RISK_RULES = [
-  { category: 'DB 迁移', test: (p) => /(^|\/)(migrations?|prisma\/migrations|drizzle)\//i.test(p) || /\.sql$/i.test(p) },
-  { category: '鉴权', test: (_p, tokens) => [...tokens].some((t) => AUTH_TOKENS.has(t)) },
+  { category: 'db-migration', test: (p) => /(^|\/)(migrations?|prisma\/migrations|drizzle)\//i.test(p) || /\.sql$/i.test(p) },
+  { category: 'auth', test: (_p, tokens) => [...tokens].some((t) => AUTH_TOKENS.has(t)) },
   {
-    category: 'API 契约',
+    category: 'api-contract',
     test: (p, tokens) =>
       /\.(proto|graphql|gql)$/i.test(p) || [...tokens].some((t) => API_CONTRACT_TOKENS.has(t)),
   },
   {
-    category: '密钥与 .git',
+    category: 'secrets',
     test: (p) =>
       !ENV_EXAMPLE_PATTERN.test(p) &&
       /(^|\/)(\.env(\.|$)|\.git\/|secrets?\/)|\.(pem|key|p12|crt)$/i.test(p),
   },
   {
-    category: 'CI 配置',
+    category: 'ci-config',
     test: (p) => /(^|\/)(\.github\/workflows\/|\.gitlab-ci\.yml|Jenkinsfile|\.circleci\/)/i.test(p),
   },
 ];

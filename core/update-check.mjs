@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { atomicWriteFile, safeRemove } from './lib/fs-atomic.mjs';
 
 const DEFAULT_REPO = 'bobo522487/agent-skills';
 const DEFAULT_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -91,25 +92,6 @@ async function fetchReleaseJson(fetchImpl, url, headers, timeoutMs) {
   }
 }
 
-function writeCacheAtomically(cachePath, payload) {
-  const dir = path.dirname(cachePath);
-  const nonce = Math.random().toString(36).slice(2, 10);
-  const tmp = path.join(dir, `.${path.basename(cachePath)}.${process.pid}.${nonce}.tmp`);
-  try {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-    fs.renameSync(tmp, cachePath);
-    return true;
-  } catch {
-    try {
-      fs.rmSync(tmp, { force: true });
-    } catch {
-      // fail-open
-    }
-    return false;
-  }
-}
-
 export function resolveCachePath(env = {}) {
   const explicit =
     typeof env?.SDD_FORGE_UPDATE_CACHE === 'string' ? env.SDD_FORGE_UPDATE_CACHE.trim() : '';
@@ -137,12 +119,7 @@ export function clearUpdateCache(target) {
       cachePath = resolveCachePath(target);
     }
   }
-  if (!cachePath) return;
-  try {
-    fs.rmSync(cachePath, { force: true });
-  } catch {
-    // fail-open
-  }
+  safeRemove(cachePath);
 }
 
 export function evaluateUpdateNotice({
@@ -233,7 +210,7 @@ export async function refreshUpdateCache({
   const latest = typeof data?.tag_name === 'string' ? data.tag_name.trim() : '';
   if (!latest) return null;
 
-  return writeCacheAtomically(effectiveCachePath, { checkedAt: effectiveNow, latest })
+  return atomicWriteFile(effectiveCachePath, `${JSON.stringify({ checkedAt: effectiveNow, latest }, null, 2)}\n`)
     ? latest
     : null;
 }
