@@ -11,9 +11,9 @@ import * as dshMod from '../cli/hosts/dsh.mjs';
 import { dshAdapter, installDshHost } from '../cli/hosts/dsh.mjs';
 import { doctorGeminiHost, geminiAdapter, installGeminiHost } from '../cli/hosts/gemini.mjs';
 import { CliUsageError, parseCliArgs, resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
-import * as commandRunnerMod from '../cli/lib/command-runner.mjs';
-import { DEFAULT_COMMAND_TIMEOUT_MS, createCommandRunner, runCommand } from '../cli/lib/command-runner.mjs';
-import * as stagingMod from '../cli/lib/staging.mjs';
+import * as fsAtomicMod from '../core/lib/fs-atomic.mjs';
+import * as commandRunnerMod from '../core/lib/process-runner.mjs';
+import { DEFAULT_COMMAND_TIMEOUT_MS, createCommandRunner, runCommand } from '../core/lib/process-runner.mjs';
 import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
   AUTO_INVOKE_SKILLS,
@@ -408,7 +408,7 @@ test('cli runs when invoked through a symlinked bin entry', () => {
 });
 
 test('staging module exposes only copyDir while installDshHost performs private atomic install with rollback and unified runner errors', () => {
-  assert.deepEqual(Object.keys(stagingMod), ['copyDir']);
+  assert.deepEqual(Object.keys(fsAtomicMod), ['atomicReplaceDir', 'atomicWriteFile', 'copyDir', 'safeRemove']);
   assert.equal('atomicInstallDir' in dshMod, false);
 
   const dshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-atomic-'));
@@ -1172,6 +1172,8 @@ test('command-runner enforces positive default timeout, resolves Windows shims, 
   assert.deepEqual(Object.keys(commandRunnerMod).sort(), [
     'DEFAULT_COMMAND_TIMEOUT_MS',
     'createCommandRunner',
+    'execFileAsync',
+    'resolvePlatformCommand',
     'runCommand',
   ]);
   assert.equal(DEFAULT_COMMAND_TIMEOUT_MS, 30_000);
@@ -1651,7 +1653,7 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
               seedAutoInvokeSkills(freshGemHome, { unpatched: true });
             }
             if (args[1] === 'install') {
-              stagingMod.copyDir(args[2], path.join(freshGemHome, 'config', 'plugins', 'sdd-forge'));
+              fsAtomicMod.copyDir(args[2], path.join(freshGemHome, 'config', 'plugins', 'sdd-forge'));
             }
             return { status: 0, stdout: '', stderr: '' };
           },

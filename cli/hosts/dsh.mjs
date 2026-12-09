@@ -6,9 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { realpathSafe } from '../../core/lib/entrypoint.mjs';
-import { atomicReplaceDir } from '../../core/lib/fs-atomic.mjs';
-import { createCommandRunner } from '../lib/command-runner.mjs';
-import { copyDir } from '../lib/staging.mjs';
+import { atomicReplaceDir, copyDir } from '../../core/lib/fs-atomic.mjs';
+import { createCommandRunner } from '../../core/lib/process-runner.mjs';
 
 const BUNDLE_NAME = 'sdd-forge';
 const DSH_COMMAND_TIMEOUT_MS = 120_000;

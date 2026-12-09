@@ -1,6 +1,7 @@
-// Unified external host CLI command runner with Windows shim handling, timeouts, and structured errors.
+// Unified process execution module: single Windows shim table, async execFileAsync for core
+// (git-status, stop-gate), and sync createCommandRunner/runCommand for CLI host adapters.
 
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BUFFER = 10 * 1024 * 1024;
@@ -10,7 +11,7 @@ function resolvePositiveNumber(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function resolvePlatformCommand(command, { platform = process.platform, shell } = {}) {
+export function resolvePlatformCommand(command, { platform = process.platform, shell } = {}) {
   const explicitShell = typeof shell === 'boolean' ? shell : undefined;
   if (platform === 'win32') {
     if (/\.(cmd|bat)$/i.test(command)) {
@@ -102,6 +103,32 @@ function classifyResult({ command, execCommand, args, raw, timeoutMs }) {
   };
 }
 
+/** Async subprocess execution used by core (git-status, stop-gate) with unified platform shim handling. */
+export function execFileAsync(
+  bin,
+  args = [],
+  { cwd, env, timeout = 15000, maxBuffer = DEFAULT_MAX_BUFFER, shell, platform = process.platform } = {}
+) {
+  const { execCommand, shell: resolvedShell } = resolvePlatformCommand(bin, { platform, shell });
+  return new Promise((resolve) => {
+    execFile(
+      execCommand,
+      args,
+      { cwd, env, encoding: 'utf8', timeout, maxBuffer, windowsHide: true, shell: resolvedShell },
+      (error, stdout = '', stderr = '') => {
+        if (!error) {
+          resolve({ status: 0, stdout, stderr, error: null });
+          return;
+        }
+        const status = typeof error.code === 'number' ? error.code : 1;
+        const execError =
+          typeof error.code === 'string' || error.killed || Boolean(error.signal) ? error : null;
+        resolve({ status, stdout, stderr, error: execError });
+      }
+    );
+  });
+}
+
 /** Create a reusable external command runner bound to a spawn implementation and platform policy. */
 export function createCommandRunner({
   spawn = spawnSync,
@@ -118,14 +145,7 @@ export function createCommandRunner({
       throw new TypeError('args must be an array');
     }
     const safeOptions = options && typeof options === 'object' ? options : {};
-    const {
-      cwd,
-      env,
-      stdio,
-      shell,
-      timeoutMs,
-      maxBuffer,
-    } = safeOptions;
+    const { cwd, env, stdio, shell, timeoutMs, maxBuffer } = safeOptions;
 
     const effectiveTimeoutMs = resolvePositiveNumber(timeoutMs, baseTimeoutMs);
     const effectiveMaxBuffer = resolvePositiveNumber(maxBuffer, DEFAULT_MAX_BUFFER);
