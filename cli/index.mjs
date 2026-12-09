@@ -22,7 +22,7 @@ const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
   '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate]\n' +
-  '  sdd-forge install [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--upstream-ref <ref>] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
+  '  sdd-forge install [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
   '  sdd-forge uninstall [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--dry-run]\n' +
   '  sdd-forge doctor [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--fix] [--check-update]\n' +
   '  sdd-forge --version | --help\n';
@@ -139,6 +139,8 @@ const COMMANDS = {
       host: { type: 'string' },
       profile: { type: 'string' },
       'upstream-ref': { type: 'string' },
+      'upstream-dir': { type: 'string' },
+      offline: { type: 'boolean', default: false },
       'with-planning': { type: 'boolean', default: false },
       'with-extras': { type: 'boolean', default: false },
       'with-deep-modules': { type: 'boolean', default: false },
@@ -151,6 +153,7 @@ const COMMANDS = {
       const host = requireNonEmptyFlag(values, 'host');
       const profile = requireNonEmptyFlag(values, 'profile');
       const upstreamRef = requireNonEmptyFlag(values, 'upstream-ref');
+      const rawUpstreamDir = requireNonEmptyFlag(values, 'upstream-dir');
       const rawCwd = requireNonEmptyFlag(values, 'cwd');
       const init = Boolean(values.init);
 
@@ -165,6 +168,8 @@ const COMMANDS = {
         host,
         profile,
         upstreamRef,
+        upstreamSourceDir: rawUpstreamDir ? path.resolve(rawUpstreamDir) : undefined,
+        offline: Boolean(values.offline),
         withPlanning: Boolean(values['with-planning']),
         withExtras: Boolean(values['with-extras']),
         withDeepModules: Boolean(values['with-deep-modules']),

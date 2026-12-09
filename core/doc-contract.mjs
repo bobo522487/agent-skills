@@ -10,14 +10,20 @@ function countScratchAssets(ws) {
   const scratchDir = path.join(ws, '.scratch');
   let entries;
   try {
-    if (!fs.statSync(scratchDir).isDirectory()) return { specs: 0, tickets: 0 };
+    if (!fs.statSync(scratchDir).isDirectory()) return { specs: 0, tickets: 0, hasHandoff: false };
     entries = fs.readdirSync(scratchDir, { withFileTypes: true });
   } catch {
-    return { specs: 0, tickets: 0 };
+    return { specs: 0, tickets: 0, hasHandoff: false };
   }
 
   let specs = 0;
   let tickets = 0;
+  let hasHandoff = false;
+  try {
+    hasHandoff = fs.statSync(path.join(scratchDir, 'handoff.md')).isFile();
+  } catch {
+    // absent is fine
+  }
 
   const countMdFiles = (dir) => {
     try {
@@ -49,7 +55,7 @@ function countScratchAssets(ws) {
     tickets += countMdFiles(path.join(sub, 'issues'));
   }
 
-  return { specs, tickets };
+  return { specs, tickets, hasHandoff };
 }
 
 function inspectWorkspace(ws) {
@@ -64,8 +70,9 @@ function inspectWorkspace(ws) {
     }
   }
 
-  const { specs, tickets } = countScratchAssets(ws);
+  const { specs, tickets, hasHandoff } = countScratchAssets(ws);
   const summaryItems = [...docs];
+  if (hasHandoff) summaryItems.push('.scratch/handoff.md（续接摘要）');
   if (specs > 0) summaryItems.push(`.scratch/*/spec.md（${specs} 份）`);
   if (tickets > 0) summaryItems.push(`.scratch/*/issues/（${tickets} 份 Ticket）`);
 

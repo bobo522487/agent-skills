@@ -887,3 +887,16 @@ test('evaluateStopGate prompts to attack shared premise when reaching maxContinu
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('buildWorkspaceNotice surfaces .scratch/handoff.md when present', () => {
+  const dir = makeTempGitRepo({ withCommit: false });
+  try {
+    assert.equal(docContractMod.buildWorkspaceNotice(dir), '');
+    fs.mkdirSync(path.join(dir, '.scratch'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.scratch', 'handoff.md'), '# Handoff\n- Next: run check\n', 'utf8');
+    const notice = docContractMod.buildWorkspaceNotice(dir);
+    assert.match(notice, /\.scratch\/handoff\.md（续接摘要）/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { CliUsageError, parseCliArgs } from '../cli/index.mjs';
 import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
@@ -468,5 +470,60 @@ test('installUpstreamSkillsFromGit pins fetch to UPSTREAM_REF by default and hon
     );
   } finally {
     fs.rmSync(skillsRoot, { recursive: true, force: true });
+  }
+});
+
+test('offline fallback installs all 5 CORE_SKILLS with zero git/npx calls and CLI --offline works end-to-end', () => {
+  assert.equal(parseCliArgs(['install', '--offline']).opts.offline, true);
+  assert.equal(parseCliArgs(['install']).opts.offline, false);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-offline-'));
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  try {
+    // 1. installUpstreamSkillsFromGit({ offline: true }) installs all 5 CORE_SKILLS without calling spawn.
+    const gitSkillsRoot = path.join(tmp, 'git-skills');
+    const installedGit = installUpstreamSkillsFromGit(gitSkillsRoot, {
+      offline: true,
+      spawn: () => {
+        throw new Error('git should not be called in offline mode');
+      },
+    });
+    assert.deepEqual(installedGit, [...CORE_SKILLS]);
+    for (const skill of CORE_SKILLS) {
+      assert.equal(fs.existsSync(path.join(gitSkillsRoot, skill, 'SKILL.md')), true);
+    }
+
+    // 2. installUpstreamSkills({ offline: true }) installs all 5 CORE_SKILLS without calling npx.
+    const agySkillsRoot = path.join(tmp, 'agy-skills');
+    const installedAgy = installUpstreamSkills({
+      offline: true,
+      skillsRoot: agySkillsRoot,
+      runner: () => {
+        throw new Error('npx should not be called in offline mode');
+      },
+    });
+    assert.equal(installedAgy.offline, true);
+    assert.deepEqual(installedAgy.expected, [...CORE_SKILLS]);
+    for (const skill of CORE_SKILLS) {
+      assert.equal(fs.existsSync(path.join(agySkillsRoot, skill, 'SKILL.md')), true);
+    }
+
+    // 3. CLI `sdd-forge install --host claude --offline` succeeds with empty PATH (zero network / zero git).
+    const claudeCfg = path.join(tmp, 'claude-cfg');
+    const cliRes = spawnSync(
+      process.execPath,
+      [path.join(repoRoot, 'cli', 'index.mjs'), 'install', '--host', 'claude', '--offline'],
+      {
+        encoding: 'utf8',
+        env: { PATH: '', CLAUDE_CONFIG_DIR: claudeCfg },
+      }
+    );
+    assert.equal(cliRes.status, 0, cliRes.stderr);
+    const parsed = JSON.parse(cliRes.stdout);
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.results[0].upstreamSkills, [...CORE_SKILLS]);
+    assert.equal(fs.existsSync(path.join(claudeCfg, 'skills', 'sdd-forge', 'SKILL.md')), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
