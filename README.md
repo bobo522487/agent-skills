@@ -17,6 +17,9 @@ npx github:bobo522487/agent-skills install --host gemini
 npx github:bobo522487/agent-skills install --host claude   # 或 --host cursor / --host codex
 npx github:bobo522487/agent-skills install --host all --init
 
+# 离线 / 内网环境：使用内置 5 核心技能兜底或指定本地上游镜像目录
+npx github:bobo522487/agent-skills install --offline
+
 # 仅在当前 Git 仓库补齐 3 份工程文档模板，并自动探测技术栈生成 .sdd-forge.json 门禁（存在即跳过）
 npx github:bobo522487/agent-skills init
 

@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   AUTO_INVOKE_SKILLS,
   CORE_SKILLS,
@@ -19,6 +20,7 @@ import { createCommandRunner } from '../core/lib/process-runner.mjs';
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
 const OPTIONAL_SKILLS = Object.freeze([...PLANNING_SKILLS, ...EXTRA_SKILLS]);
+const DEFAULT_FALLBACK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fallback-skills');
 
 /** Resolve ordered, deduplicated upstream skill list from install tier flags. */
 function resolveRequestedSkills({
@@ -63,6 +65,9 @@ function planSkillPatch(filePath, readFileSync) {
 }
 
 function findUpstreamSkillDir(upstreamRepoDir, skillName) {
+  const flat = path.join(upstreamRepoDir, skillName);
+  if (fs.existsSync(path.join(flat, 'SKILL.md'))) return flat;
+
   const skillsBase = path.join(upstreamRepoDir, 'skills');
   if (!fs.existsSync(skillsBase)) return null;
 
@@ -122,6 +127,10 @@ export function installUpstreamSkills({
   withExtras = false,
   withDeepModules = false,
   dryRun = false,
+  offline = false,
+  upstreamSourceDir,
+  fallbackSourceDir = DEFAULT_FALLBACK_DIR,
+  skillsRoot,
   env = process.env,
   timeoutMs = UPSTREAM_INSTALL_TIMEOUT_MS,
   runner = createCommandRunner(),
@@ -132,7 +141,27 @@ export function installUpstreamSkills({
   const flags = expected.map((skill) => `--skill=${skill}`);
 
   if (dryRun) {
-    return { expected, dryRun: true };
+    return { expected, dryRun: true, ...(offline ? { offline: true } : {}) };
+  }
+
+  if (offline || upstreamSourceDir) {
+    const sourceDir = upstreamSourceDir || fallbackSourceDir;
+    const targetRoot =
+      skillsRoot ||
+      (env?.GEMINI_HOME
+        ? path.join(env.GEMINI_HOME, 'config', 'skills')
+        : path.join(resolveHostHome(env) || os.homedir(), '.gemini', 'config', 'skills'));
+    const installed = installUpstreamSkillsFromGit(targetRoot, {
+      skillNames: expected,
+      upstreamSourceDir: sourceDir,
+      env,
+    });
+    return {
+      expected,
+      patched: installed.map((skill) => ({ skill, status: 'offline-installed' })),
+      dryRun: false,
+      offline: true,
+    };
   }
 
   const effectiveTimeoutMs =
@@ -176,8 +205,10 @@ export function installUpstreamSkillsFromGit(
     withExtras = false,
     withDeepModules = false,
     dryRun = false,
+    offline = false,
     autoInvokeSkills = AUTO_INVOKE_SKILLS,
     upstreamSourceDir,
+    fallbackSourceDir = DEFAULT_FALLBACK_DIR,
     upstreamRef = UPSTREAM_REF,
     transformSkillDir,
     env = process.env,
@@ -196,7 +227,7 @@ export function installUpstreamSkillsFromGit(
   }
 
   let cloneTmpDir = null;
-  let sourceRepoDir = upstreamSourceDir;
+  let sourceRepoDir = upstreamSourceDir || (offline ? fallbackSourceDir : undefined);
 
   if (!sourceRepoDir) {
     cloneTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-upstream-skills-'));
