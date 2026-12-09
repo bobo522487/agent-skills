@@ -8,7 +8,7 @@ import { resolveRepoRoot } from './lib/git-status.mjs';
 
 export { CORE_DOCS, TEMPLATE_DOCS };
 
-export function countScratchAssets(ws) {
+function countScratchAssets(ws) {
   const scratchDir = path.join(ws, '.scratch');
   let entries;
   try {

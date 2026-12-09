@@ -16,9 +16,10 @@ import {
   readWorkingTreeSnapshot,
   resolveRepoRoot,
 } from '../core/lib/git-status.mjs';
+import * as docContractMod from '../core/doc-contract.mjs';
 import { CORE_DOCS, TEMPLATE_DOCS, inspectWorkspace, scaffoldDocs } from '../core/doc-contract.mjs';
 import * as reviewScopeMod from '../core/review-scope.mjs';
-import { computeReviewScope, matchHighRisk, parseScopeArgs } from '../core/review-scope.mjs';
+import { computeReviewScope } from '../core/review-scope.mjs';
 import * as updateCheckMod from '../core/update-check.mjs';
 import {
   clearUpdateCache,
@@ -58,9 +59,17 @@ test('module export surfaces stay minimal and isEffectiveCodeChange filters lock
     'readWorkingTreeSnapshot',
     'resolveRepoRoot',
   ]);
-  assert.equal('isIgnoredFile' in reviewScopeMod, false);
-  assert.equal('parseNumstatZ' in reviewScopeMod, false);
-  assert.equal('splitGitDiffByFile' in reviewScopeMod, false);
+  assert.deepEqual(Object.keys(reviewScopeMod).sort(), [
+    'ROUTE_THRESHOLDS',
+    'computeReviewScope',
+  ]);
+  assert.deepEqual(Object.keys(docContractMod).sort(), [
+    'CORE_DOCS',
+    'TEMPLATE_DOCS',
+    'formatWorkspaceNotice',
+    'inspectWorkspace',
+    'scaffoldDocs',
+  ]);
   assert.deepEqual(Object.keys(stopGateMod).sort(), [
     'createMemoryStateStore',
     'evaluateStopGate',
@@ -91,29 +100,44 @@ test('frontmatter parser removes single-line and multiline keys cleanly without 
   assert.match(content, /^---\nname: implement\ndescription: Run impl\n---\n# Body\n$/);
 });
 
-test('matchHighRisk catches camelCase auth/proto, reports all categories per file, and avoids false positives', () => {
-  const hits = matchHighRisk([
-    'src/author.ts',
-    '.env.example',
-    'src/useAuth.ts',
-    'src/OAuthClient.ts',
-    'api/user.proto',
-    'migrations/001_add_oauth.sql',
-  ]);
-  assert.deepEqual(
-    hits.map((h) => `${h.category}:${h.file}`),
-    [
-      'auth:src/useAuth.ts',
-      'auth:src/OAuthClient.ts',
-      'api-contract:api/user.proto',
-      'db-migration:migrations/001_add_oauth.sql',
-      'auth:migrations/001_add_oauth.sql',
-    ]
-  );
+test('computeReviewScope catches camelCase auth/proto, reports all categories per file, and avoids false positives', async () => {
+  const dir = makeTempGitRepo({ withCommit: true });
+  try {
+    const files = [
+      'src/author.ts',
+      '.env.example',
+      'src/useAuth.ts',
+      'src/OAuthClient.ts',
+      'api/user.proto',
+      'migrations/001_add_oauth.sql',
+    ];
+    for (const rel of files) {
+      const full = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, 'export const v = 1;\n', 'utf8');
+    }
+    const scope = await computeReviewScope(dir);
+    assert.equal(scope.route, 'dual-axis-high-risk');
+    assert.deepEqual(
+      scope.highRiskHits.map((h) => `${h.category}:${h.file}`).sort(),
+      [
+        'api-contract:api/user.proto',
+        'auth:migrations/001_add_oauth.sql',
+        'auth:src/OAuthClient.ts',
+        'auth:src/useAuth.ts',
+        'db-migration:migrations/001_add_oauth.sql',
+      ]
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
-test('parseScopeArgs rejects unknown flags', () => {
-  assert.throws(() => parseScopeArgs(['--unknown-flag']), /Unknown option/);
+test('review-scope CLI rejects unknown flags', () => {
+  const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'core', 'review-scope.mjs');
+  const res = spawnSync(process.execPath, [script, '--unknown-flag'], { encoding: 'utf8' });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /Unknown option/);
 });
 
 test('readWorkingTreeSnapshot handles UTF-16 LE/BE BOM, Chinese and " b/" paths, binary, and oversized files', async () => {
