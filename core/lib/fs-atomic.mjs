@@ -1,8 +1,23 @@
-// Atomic filesystem primitives: best-effort cleanup, recursive directory copy, atomic file writes,
-// and transactional directory replacement.
+// Atomic filesystem primitives and host-neutral home resolution: best-effort cleanup,
+// recursive directory copy, atomic file writes, transactional directory replacement, and home lookup.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+
+/** Resolve host home directory while keeping isolated non-process env objects from leaking os.homedir(). */
+export function resolveHostHome(env = process.env) {
+  if (!env || typeof env !== 'object') return '';
+  const explicitHome =
+    process.platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
+  if (explicitHome) return explicitHome;
+  if (env !== process.env) return '';
+  try {
+    return os.homedir();
+  } catch {
+    return '';
+  }
+}
 
 export function safeRemove(targetPath, { rmSync = fs.rmSync } = {}) {
   if (!targetPath) return;

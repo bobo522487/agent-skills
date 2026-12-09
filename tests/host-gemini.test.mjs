@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { geminiAdapter } from '../cli/hosts/gemini.mjs';
-import { AUTO_INVOKE_SKILLS, CORE_SKILLS, EXTRA_SKILLS, PLANNING_SKILLS, installUpstreamSkillsFromGit } from '../cli/upstream-skills.mjs';
+import { installUpstreamSkillsFromGit } from '../cli/upstream-skills.mjs';
+import { AUTO_INVOKE_SKILLS, CORE_SKILLS, EXTRA_SKILLS, PLANNING_SKILLS } from '../core/contract.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

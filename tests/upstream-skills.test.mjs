@@ -6,12 +6,6 @@ import test from 'node:test';
 import { CliUsageError, parseCliArgs } from '../cli/index.mjs';
 import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
-  AUTO_INVOKE_SKILLS,
-  CORE_SKILLS,
-  EXTRA_SKILLS,
-  PLANNING_SKILLS,
-  UPSTREAM_REF,
-  UPSTREAM_REPO,
   auditUpstreamSkills,
   getSkillCandidateFiles,
   installUpstreamSkills,
@@ -19,24 +13,25 @@ import {
   patchAndVerifySkills,
   resolveRequestedSkills,
 } from '../cli/upstream-skills.mjs';
+import {
+  AUTO_INVOKE_SKILLS,
+  CORE_SKILLS,
+  EXTRA_SKILLS,
+  PLANNING_SKILLS,
+  UPSTREAM_REF,
+  UPSTREAM_REPO,
+} from '../core/contract.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { createCommandRunner } from '../core/lib/process-runner.mjs';
 
 test('upstream-skills export surface, candidate resolution, and installUpstreamSkills via command-runner', () => {
   assert.equal('patchSkillFile' in upstreamSkillsMod, false);
   assert.deepEqual(Object.keys(upstreamSkillsMod).sort(), [
-    'AUTO_INVOKE_SKILLS',
-    'CORE_SKILLS',
-    'EXTRA_SKILLS',
-    'PLANNING_SKILLS',
-    'UPSTREAM_REF',
-    'UPSTREAM_REPO',
     'auditUpstreamSkills',
     'getSkillCandidateFiles',
     'installUpstreamSkills',
     'installUpstreamSkillsFromGit',
     'patchAndVerifySkills',
-    'resolveHostHome',
     'resolveRequestedSkills',
   ]);
   assert.equal(CORE_SKILLS.length, 5);

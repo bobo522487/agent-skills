@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import * as upstreamSkills from '../cli/upstream-skills.mjs';
 import {
   AUTO_INVOKE_SKILLS,
   CORE_DOCS,
@@ -18,7 +17,7 @@ import {
   UPSTREAM_REF,
 } from '../core/contract.mjs';
 import * as docContract from '../core/doc-contract.mjs';
-import * as hostPaths from '../core/lib/host-paths.mjs';
+import * as fsAtomic from '../core/lib/fs-atomic.mjs';
 import * as reviewScope from '../core/review-scope.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -84,7 +83,7 @@ test('routing thresholds in AGENTS.md and review-router SKILL.md match core/revi
   }
 });
 
-test('README auto-invoke skill count matches cli/upstream-skills.mjs', () => {
+test('README auto-invoke skill count matches core/contract.mjs', () => {
   const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
   assert.ok(
     readme.includes(`${AUTO_INVOKE_SKILLS.length} 个日常`),
@@ -92,17 +91,13 @@ test('README auto-invoke skill count matches cli/upstream-skills.mjs', () => {
   );
 });
 
-test('core/contract.mjs is the single source of truth and core/lib/host-paths.mjs stays host-neutral', () => {
+test('core/contract.mjs is the single source of truth and core/lib/fs-atomic.mjs owns host-neutral resolveHostHome', () => {
   assert.equal(reviewScope.ROUTE_THRESHOLDS, ROUTE_THRESHOLDS);
   assert.equal(docContract.TEMPLATE_DOCS, TEMPLATE_DOCS);
   assert.equal(docContract.CORE_DOCS, CORE_DOCS);
-  assert.equal(upstreamSkills.CORE_SKILLS, CORE_SKILLS);
-  assert.equal(upstreamSkills.PLANNING_SKILLS, PLANNING_SKILLS);
-  assert.equal(upstreamSkills.EXTRA_SKILLS, EXTRA_SKILLS);
-  assert.equal(upstreamSkills.AUTO_INVOKE_SKILLS, AUTO_INVOKE_SKILLS);
-  assert.equal(upstreamSkills.UPSTREAM_REF, UPSTREAM_REF);
   assert.match(UPSTREAM_REF, /^[0-9a-f]{40}$/, 'UPSTREAM_REF must be pinned to a full 40-char commit SHA');
-  assert.deepEqual(Object.keys(hostPaths), ['resolveHostHome']);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, 'core', 'lib', 'host-paths.mjs')), false);
+  assert.equal(typeof fsAtomic.resolveHostHome, 'function');
 
   const allCatalogSkills = [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS];
   assert.equal(

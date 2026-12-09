@@ -13,7 +13,7 @@ const { antigravityAdapter } = antigravityHostMod;
 const { dshAdapter } = dshHostMod;
 const { geminiAdapter } = geminiHostMod;
 import { CliUsageError, parseCliArgs, resolveSelectedHosts, scaffoldWorkspace } from '../cli/index.mjs';
-import { AUTO_INVOKE_SKILLS, CORE_SKILLS } from '../cli/upstream-skills.mjs';
+import { AUTO_INVOKE_SKILLS, CORE_SKILLS } from '../core/contract.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 

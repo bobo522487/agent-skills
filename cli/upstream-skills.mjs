@@ -14,19 +14,8 @@ import {
   UPSTREAM_REPO,
 } from '../core/contract.mjs';
 import { hasFrontmatterKey, removeFrontmatterKey } from '../core/lib/frontmatter.mjs';
-import { atomicReplaceDir, safeRemove } from '../core/lib/fs-atomic.mjs';
-import { resolveHostHome } from '../core/lib/host-paths.mjs';
+import { atomicReplaceDir, resolveHostHome, safeRemove } from '../core/lib/fs-atomic.mjs';
 import { createCommandRunner, runCommand } from '../core/lib/process-runner.mjs';
-
-export {
-  AUTO_INVOKE_SKILLS,
-  CORE_SKILLS,
-  EXTRA_SKILLS,
-  PLANNING_SKILLS,
-  UPSTREAM_REF,
-  UPSTREAM_REPO,
-  resolveHostHome,
-};
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
 const OPTIONAL_SKILLS = Object.freeze([...PLANNING_SKILLS, ...EXTRA_SKILLS]);

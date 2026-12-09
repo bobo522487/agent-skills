@@ -2,8 +2,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWriteFile, safeRemove } from '../../../core/lib/fs-atomic.mjs';
-import { resolveHostHome } from '../../../core/lib/host-paths.mjs';
+import { atomicWriteFile, resolveHostHome, safeRemove } from '../../../core/lib/fs-atomic.mjs';
 
 export function readHookPayload() {
   try {

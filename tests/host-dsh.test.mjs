@@ -109,7 +109,13 @@ test('cli doctor accepts --profile for DSH host', () => {
 });
 
 test('staging module exposes only copyDir while installDshHost performs private atomic install with rollback and unified runner errors', () => {
-  assert.deepEqual(Object.keys(fsAtomicMod), ['atomicReplaceDir', 'atomicWriteFile', 'copyDir', 'safeRemove']);
+  assert.deepEqual(Object.keys(fsAtomicMod).sort(), [
+    'atomicReplaceDir',
+    'atomicWriteFile',
+    'copyDir',
+    'resolveHostHome',
+    'safeRemove',
+  ]);
   assert.equal('atomicInstallDir' in dshMod, false);
 
   const dshRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-dsh-atomic-'));
