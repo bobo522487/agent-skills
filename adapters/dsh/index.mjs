@@ -3,7 +3,7 @@
 // respects Cordis's inject/get service access guard, and enforces explicit
 // read-only degradation notice when host subagents are absent.
 
-import { formatWorkspaceNotice, inspectWorkspace } from '../../core/doc-contract.mjs';
+import { buildWorkspaceNotice } from '../../core/doc-contract.mjs';
 import { computeReviewScope } from '../../core/review-scope.mjs';
 import { createMemoryStateStore, evaluateStopGate } from '../../core/stop-gate.mjs';
 
@@ -95,7 +95,7 @@ export function apply(ctx, config = {}) {
 
   withOptionalService(ctx, 'agent', (agent) => {
     if (typeof agent.inject !== 'function') return;
-    const msg = formatWorkspaceNotice(inspectWorkspace(resolveCwd()));
+    const msg = buildWorkspaceNotice(resolveCwd());
     if (msg) agent.inject(msg);
   });
 

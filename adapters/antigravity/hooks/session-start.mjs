@@ -3,7 +3,7 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { formatWorkspaceNotice, inspectWorkspace } from '../../../core/doc-contract.mjs';
+import { buildWorkspaceNotice } from '../../../core/doc-contract.mjs';
 import { readHookPayload, resolveWorkspace } from '../lib/runtime.mjs';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
@@ -17,9 +17,7 @@ function resolveReviewScopeScript() {
 function main() {
   const payload = readHookPayload();
   const ws = resolveWorkspace(payload);
-  const index = inspectWorkspace(ws);
-
-  const workspaceNotice = formatWorkspaceNotice(index, {
+  const workspaceNotice = buildWorkspaceNotice(ws, {
     reviewScopeScript: resolveReviewScopeScript(),
   });
   if (!workspaceNotice) return {};
