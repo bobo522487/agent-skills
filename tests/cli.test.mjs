@@ -22,6 +22,7 @@ import {
   auditUpstreamSkills,
   getSkillCandidateFiles,
   installUpstreamSkills,
+  installUpstreamSkillsFromGit,
   patchAndVerifySkills,
 } from '../cli/upstream-skills.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
@@ -57,6 +58,7 @@ test('upstream-skills export surface, candidate resolution, and installUpstreamS
     'auditUpstreamSkills',
     'getSkillCandidateFiles',
     'installUpstreamSkills',
+    'installUpstreamSkillsFromGit',
     'patchAndVerifySkills',
     'resolveHostHome',
   ]);
@@ -310,7 +312,7 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
   try {
     fs.mkdirSync(path.join(gemHome, 'config', 'plugins', 'sdd-forge', '.antigravity-plugin'), { recursive: true });
     fs.writeFileSync(path.join(gemHome, 'config', 'plugins', 'sdd-forge', '.antigravity-plugin', 'plugin.json'), '{}', 'utf8');
-    for (const skill of AUTO_INVOKE_SKILLS) {
+    for (const skill of CORE_SKILLS) {
       const dir = path.join(gemHome, 'config', 'skills', skill);
       fs.mkdirSync(dir, { recursive: true });
       const body = skill === 'implement' ? '---\nname: implement\ndisable-model-invocation: true\n---\n' : '---\nname: ok\n---\n';
@@ -327,7 +329,7 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
     assert.equal(emptyDoc.autoInvokeHealthy, false);
     assert.deepEqual(
       emptyDoc.skillIssues,
-      AUTO_INVOKE_SKILLS.map((skill) => ({ skill, status: 'missing' }))
+      CORE_SKILLS.map((skill) => ({ skill, status: 'missing' }))
     );
 
     const dshDoc = dshAdapter.doctor({ DSH_PLUGINS_DIR: gemHome, DSH_HOME: gemHome });
@@ -365,6 +367,8 @@ test('cli layer has zero imports from adapters/, antigravity host avoids frontma
 
   const agyHostSrc = fs.readFileSync(path.join(REPO_ROOT, 'cli', 'hosts', 'antigravity.mjs'), 'utf8');
   assert.equal(/core\/lib\/frontmatter\.mjs/.test(agyHostSrc), false);
+  const geminiHostSrc = fs.readFileSync(path.join(REPO_ROOT, 'cli', 'hosts', 'gemini.mjs'), 'utf8');
+  assert.equal(/core\/lib\/frontmatter\.mjs/.test(geminiHostSrc), false);
   assert.equal('getSkillCandidateFiles' in antigravityRuntimeMod, false);
 });
 
@@ -619,7 +623,7 @@ test('staging module exposes only copyDir while installDshHost performs private 
 });
 
 function seedAutoInvokeSkills(gemHome, { unpatched = true } = {}) {
-  for (const skill of AUTO_INVOKE_SKILLS) {
+  for (const skill of CORE_SKILLS) {
     const dir = path.join(gemHome, 'config', 'skills', skill);
     fs.mkdirSync(dir, { recursive: true });
     const lines = ['---', `name: ${skill}`];
@@ -946,7 +950,7 @@ test('patchAndVerifySkills is transactional across real and virtual fsImpl handl
   // auditUpstreamSkills via isolated GEMINI_HOME and virtual fsImpl.
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-audit-'));
   try {
-    for (const skill of AUTO_INVOKE_SKILLS) {
+    for (const skill of CORE_SKILLS) {
       const skillDir = path.join(gemHome, 'config', 'skills', skill);
       fs.mkdirSync(skillDir, { recursive: true });
       fs.writeFileSync(path.join(skillDir, 'SKILL.md'), `---\nname: ${skill}\n---\n`, 'utf8');
@@ -1784,7 +1788,26 @@ test('geminiAdapter installs sdd-forge + all 12 upstream CORE_SKILLS atomically 
     assert.equal(brokenDoc.upstreamSkillsInstalled, false);
     assert.equal(brokenDoc.healthy, false);
     assert.deepEqual(brokenDoc.disallowedMjsFiles, ['scripts/leak.mjs']);
-    assert.deepEqual(brokenDoc.upstreamSkillIssues, [{ skill: 'implement', status: 'unpatched' }]);
+    assert.equal(brokenDoc.upstreamSkillIssues.length, 1);
+    assert.equal(brokenDoc.upstreamSkillIssues[0].skill, 'implement');
+    assert.equal(brokenDoc.upstreamSkillIssues[0].status, 'unpatched');
+
+    // Phase-1 pre-validation: missing upstream skill aborts before mutating any destination dir
+    const partialRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gemini-partial-'));
+    const partialUpstream = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gemini-partial-up-'));
+    try {
+      const onlyOne = path.join(partialUpstream, 'skills', 'engineering', CORE_SKILLS[0]);
+      fs.mkdirSync(onlyOne, { recursive: true });
+      fs.writeFileSync(path.join(onlyOne, 'SKILL.md'), '---\nname: x\n---\n', 'utf8');
+      assert.throws(
+        () => installUpstreamSkillsFromGit(partialRoot, { upstreamSourceDir: partialUpstream }),
+        /Upstream skill\(s\) not found/
+      );
+      assert.deepEqual(fs.readdirSync(partialRoot), []);
+    } finally {
+      fs.rmSync(partialRoot, { recursive: true, force: true });
+      fs.rmSync(partialUpstream, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(skillsRoot, { recursive: true, force: true });
     fs.rmSync(fakeUpstream, { recursive: true, force: true });
