@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWriteFile, safeRemove } from '../../../core/lib/fs-atomic.mjs';
-import { getAntigravityPluginCandidates } from '../../../core/lib/host-paths.mjs';
+import { resolveHostHome } from '../../../core/lib/host-paths.mjs';
 
 export function readHookPayload() {
   try {
@@ -32,7 +32,18 @@ export function resolveWorkspace(payload) {
   }
 }
 
-export const getPluginCandidates = getAntigravityPluginCandidates;
+export function getPluginCandidates(pluginName = 'sdd-forge', env = process.env) {
+  const home = resolveHostHome(env);
+  return [
+    ...new Set(
+      [
+        env?.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.agents', 'plugins', pluginName) : '',
+      ].filter(Boolean)
+    ),
+  ];
+}
 
 export function hasAgyFast(ws, env = process.env) {
   const dirs = [

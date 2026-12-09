@@ -145,6 +145,7 @@ export function installGeminiHost(
     env = process.env,
     spawn,
     upstreamSourceDir,
+    upstreamRef,
     skipUpstream = false,
     renameSync = fs.renameSync,
     rmSync = fs.rmSync,
@@ -174,6 +175,7 @@ export function installGeminiHost(
     ? []
     : installUpstreamSkillsFromGit(skillsRoot, {
         upstreamSourceDir,
+        upstreamRef,
         transformSkillDir: transformGeminiUpstreamSkill,
         env,
         spawn,

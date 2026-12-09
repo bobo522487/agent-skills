@@ -17,7 +17,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
-  '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
+  '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--upstream-ref <ref>] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
   '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>]\n' +
   '  sdd-forge --version | --help\n';
 
@@ -96,6 +96,7 @@ const COMMANDS = {
       ...GLOBAL_OPTIONS,
       host: { type: 'string' },
       profile: { type: 'string' },
+      'upstream-ref': { type: 'string' },
       'with-deep-modules': { type: 'boolean', default: false },
       'with-fast': { type: 'boolean', default: false },
       init: { type: 'boolean', default: false },
@@ -105,6 +106,7 @@ const COMMANDS = {
     parse(values, base) {
       const host = requireNonEmptyFlag(values, 'host');
       const profile = requireNonEmptyFlag(values, 'profile');
+      const upstreamRef = requireNonEmptyFlag(values, 'upstream-ref');
       const rawCwd = requireNonEmptyFlag(values, 'cwd');
       const init = Boolean(values.init);
 
@@ -118,6 +120,7 @@ const COMMANDS = {
       return {
         host,
         profile,
+        upstreamRef,
         withDeepModules: Boolean(values['with-deep-modules']),
         withFast: Boolean(values['with-fast']),
         init,

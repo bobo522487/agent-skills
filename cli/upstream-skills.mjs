@@ -1,17 +1,22 @@
 // Deep upstream skill lifecycle module: host skill path resolution, multi-transport installation
-// (npx skills for Antigravity, two-phase git clone for Gemini), transactional frontmatter patching
-// with rollback, and unified CORE_SKILLS health diagnostics.
+// (npx skills for Antigravity, two-phase pinned git fetch for Gemini), transactional frontmatter
+// patching with rollback, and unified CORE_SKILLS health diagnostics.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REPO } from '../core/contract.mjs';
+import {
+  AUTO_INVOKE_SKILLS,
+  CORE_SKILLS,
+  UPSTREAM_REF,
+  UPSTREAM_REPO,
+} from '../core/contract.mjs';
 import { hasFrontmatterKey, removeFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { atomicReplaceDir, safeRemove } from '../core/lib/fs-atomic.mjs';
 import { resolveHostHome } from '../core/lib/host-paths.mjs';
 import { createCommandRunner, runCommand } from '../core/lib/process-runner.mjs';
 
-export { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REPO, resolveHostHome };
+export { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REF, UPSTREAM_REPO, resolveHostHome };
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
 
@@ -133,7 +138,7 @@ export function installUpstreamSkills({
 }
 
 /**
- * Two-phase git-clone upstream skill installer (pre-validates all required skills before mutating
+ * Two-phase pinned git-fetch upstream skill installer (pre-validates all required skills before mutating
  * any destination directory, strips disable-model-invocation on auto-invoke skills, and supports
  * an optional host-specific transformSkillDir hook).
  */
@@ -143,6 +148,7 @@ export function installUpstreamSkillsFromGit(
     skillNames = CORE_SKILLS,
     autoInvokeSkills = AUTO_INVOKE_SKILLS,
     upstreamSourceDir,
+    upstreamRef = UPSTREAM_REF,
     transformSkillDir,
     env = process.env,
     spawn,
@@ -158,13 +164,22 @@ export function installUpstreamSkillsFromGit(
     cloneTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-upstream-skills-'));
     const run = createCommandRunner({ spawn });
     const repoUrl = `https://github.com/${UPSTREAM_REPO}.git`;
-    const r = run('git', ['clone', '--depth', '1', repoUrl, cloneTmpDir], {
-      env,
-      timeoutMs,
-    });
-    if (!r.ok) {
-      safeRemove(cloneTmpDir);
-      throw new Error(`Failed to clone upstream skills from ${UPSTREAM_REPO} (${r.summary})`);
+    const ref =
+      typeof upstreamRef === 'string' && upstreamRef.trim() ? upstreamRef.trim() : UPSTREAM_REF;
+    const gitSteps = [
+      ['init', '-q', cloneTmpDir],
+      ['-C', cloneTmpDir, 'remote', 'add', 'origin', repoUrl],
+      ['-C', cloneTmpDir, 'fetch', '--depth', '1', 'origin', ref],
+      ['-C', cloneTmpDir, 'checkout', '--quiet', 'FETCH_HEAD'],
+    ];
+    for (const args of gitSteps) {
+      const r = run('git', args, { env, timeoutMs });
+      if (!r.ok) {
+        safeRemove(cloneTmpDir);
+        throw new Error(
+          `Failed to fetch upstream skills from ${UPSTREAM_REPO}@${ref} (${r.summary})`
+        );
+      }
     }
     sourceRepoDir = cloneTmpDir;
   }

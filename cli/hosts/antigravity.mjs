@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { copyDir, safeRemove } from '../../core/lib/fs-atomic.mjs';
-import { getAntigravityPluginCandidates } from '../../core/lib/host-paths.mjs';
+import { resolveHostHome } from '../../core/lib/host-paths.mjs';
 import { createCommandRunner } from '../../core/lib/process-runner.mjs';
 import {
   auditUpstreamSkills,
@@ -13,6 +13,19 @@ import {
 } from '../upstream-skills.mjs';
 
 const INSTALL_TIMEOUT_MS = 120_000;
+
+function getAntigravityPluginCandidates(pluginName = 'sdd-forge', env = process.env) {
+  const home = resolveHostHome(env);
+  return [
+    ...new Set(
+      [
+        env?.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
+        home ? path.join(home, '.agents', 'plugins', pluginName) : '',
+      ].filter(Boolean)
+    ),
+  ];
+}
 
 function rollbackAndThrow({ run, env, stepLabel, failure, backupDir, cleanupNewInstall = false }) {
   if (!backupDir) {
