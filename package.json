@@ -16,7 +16,6 @@
     "./core/doc-contract": "./core/doc-contract.mjs",
     "./core/review-scope": "./core/review-scope.mjs",
     "./core/stop-gate": "./core/stop-gate.mjs",
-    "./core/update-check": "./core/update-check.mjs",
     "./adapters/dsh": "./adapters/dsh/index.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"

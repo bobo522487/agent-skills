@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { isMainModule } from '../core/lib/entrypoint.mjs';
-import { clearUpdateCache } from '../core/update-check.mjs';
 import { antigravityAdapter } from './hosts/antigravity.mjs';
 import { dshAdapter } from './hosts/dsh.mjs';
 import { geminiAdapter } from './hosts/gemini.mjs';
+import { checkForUpdate } from './update-check.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -18,7 +18,7 @@ const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
   '  sdd-forge install [--host antigravity|dsh|gemini|all] [--profile <name>] [--upstream-ref <ref>] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
-  '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>]\n' +
+  '  sdd-forge doctor [--host antigravity|dsh|gemini|all] [--profile <name>] [--check-update]\n' +
   '  sdd-forge --version | --help\n';
 
 const GLOBAL_OPTIONS = {
@@ -132,7 +132,6 @@ const COMMANDS = {
     async run(opts) {
       const adapters = resolveSelectedHosts(opts.host ?? 'antigravity');
       const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
-      if (!opts.dryRun) clearUpdateCache({ env: process.env });
       if (opts.init) {
         results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
       }
@@ -144,6 +143,7 @@ const COMMANDS = {
       ...GLOBAL_OPTIONS,
       host: { type: 'string' },
       profile: { type: 'string' },
+      'check-update': { type: 'boolean', default: false },
     },
     parse(values, base) {
       const host = requireNonEmptyFlag(values, 'host');
@@ -151,12 +151,19 @@ const COMMANDS = {
       if (!base.help && !base.version && host !== undefined) {
         resolveSelectedHosts(host);
       }
-      return { host, profile, ...base };
+      return { host, profile, checkUpdate: Boolean(values['check-update']), ...base };
     },
-    run(opts) {
+    async run(opts) {
       const adapters = resolveSelectedHosts(opts.host ?? 'all');
       const hosts = adapters.map((adapter) => adapter.doctor(process.env, opts));
-      return { repoRoot: REPO_ROOT, hosts };
+      const report = { repoRoot: REPO_ROOT, hosts };
+      if (opts.checkUpdate) {
+        report.update = await checkForUpdate({
+          currentVersion: readPackageVersion(),
+          env: process.env,
+        });
+      }
+      return report;
     },
   },
 };

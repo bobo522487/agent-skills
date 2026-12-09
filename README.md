@@ -38,7 +38,7 @@ icon.svg                            # DSH 插件图标
 package.json                        # sdd-forge CLI 入口、ESM exports 与 DSH bundle 声明
 core/                               # 纯确定性内核（零宿主耦合）
   lib/{git-status,frontmatter}.mjs
-  {doc-contract,review-scope,stop-gate,update-check}.mjs
+  {contract,doc-contract,review-scope,stop-gate}.mjs
 adapters/
   antigravity/                      # Antigravity stdio hooks + agy-fast 探测
   dsh/                              # DSH Cordis 插件（进程内直调 core/）
