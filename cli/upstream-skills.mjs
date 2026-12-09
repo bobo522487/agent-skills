@@ -3,37 +3,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REPO } from '../core/contract.mjs';
 import { hasFrontmatterKey, removeFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { resolveHostHome } from '../core/lib/host-paths.mjs';
 import { runCommand } from './lib/command-runner.mjs';
 
-export { resolveHostHome };
-
-export const UPSTREAM_REPO = 'mattpocock/skills';
-
-export const CORE_SKILLS = [
-  'setup-matt-pocock-skills',
-  'grill-with-docs',
-  'to-spec',
-  'to-tickets',
-  'implement',
-  'tdd',
-  'diagnosing-bugs',
-  'retro',
-  'domain-modeling',
-  'codebase-design',
-  'improve-codebase-architecture',
-  'writing-for-agents',
-];
-
-export const AUTO_INVOKE_SKILLS = [
-  'grill-with-docs',
-  'to-spec',
-  'to-tickets',
-  'implement',
-  'retro',
-  'improve-codebase-architecture',
-];
+export { AUTO_INVOKE_SKILLS, CORE_SKILLS, UPSTREAM_REPO, resolveHostHome };
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
 

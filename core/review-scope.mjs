@@ -4,9 +4,10 @@
 import path from 'node:path';
 import { parseArgs as nodeParseArgs } from 'node:util';
 import { isMainModule } from './lib/entrypoint.mjs';
+import { ROUTE_THRESHOLDS } from './contract.mjs';
 import { readWorkingTreeSnapshot } from './lib/git-status.mjs';
 
-export const ROUTE_THRESHOLDS = Object.freeze({ singleAxisMax: 3, highRiskMin: 7 });
+export { ROUTE_THRESHOLDS };
 
 const ENV_EXAMPLE_PATTERN = /(^|\/)\.env\.(example|sample|template|dist)$/i;
 

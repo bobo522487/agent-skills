@@ -3,18 +3,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { CORE_DOCS, TEMPLATE_DOCS } from './contract.mjs';
 import { resolveRepoRoot } from './lib/git-status.mjs';
 
-export const TEMPLATE_DOCS = [
-  'constitution.md',
-  'architecture.md',
-  'coding-standards.md',
-];
-
-export const CORE_DOCS = [
-  ...TEMPLATE_DOCS.map((name) => `docs/${name}`),
-  'GLOSSARY.md',
-];
+export { CORE_DOCS, TEMPLATE_DOCS };
 
 export function countScratchAssets(ws) {
   const scratchDir = path.join(ws, '.scratch');

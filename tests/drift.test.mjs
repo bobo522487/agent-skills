@@ -6,8 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { AUTO_INVOKE_SKILLS } from '../cli/upstream-skills.mjs';
-import { ROUTE_THRESHOLDS } from '../core/review-scope.mjs';
+import * as upstreamSkills from '../cli/upstream-skills.mjs';
+import { AUTO_INVOKE_SKILLS, CORE_DOCS, CORE_SKILLS, ROUTE_THRESHOLDS, TEMPLATE_DOCS } from '../core/contract.mjs';
+import * as docContract from '../core/doc-contract.mjs';
+import * as reviewScope from '../core/review-scope.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -76,4 +78,16 @@ test('README auto-invoke skill count matches cli/upstream-skills.mjs', () => {
     readme.includes(`${AUTO_INVOKE_SKILLS.length} 个日常`),
     `README.md should match AUTO_INVOKE_SKILLS.length (${AUTO_INVOKE_SKILLS.length})`
   );
+});
+
+test('core/contract.mjs is the single source of truth across core and CLI modules', () => {
+  assert.equal(reviewScope.ROUTE_THRESHOLDS, ROUTE_THRESHOLDS);
+  assert.equal(docContract.TEMPLATE_DOCS, TEMPLATE_DOCS);
+  assert.equal(docContract.CORE_DOCS, CORE_DOCS);
+  assert.equal(upstreamSkills.CORE_SKILLS, CORE_SKILLS);
+  assert.equal(upstreamSkills.AUTO_INVOKE_SKILLS, AUTO_INVOKE_SKILLS);
+
+  for (const skill of AUTO_INVOKE_SKILLS) {
+    assert.ok(CORE_SKILLS.includes(skill), `AUTO_INVOKE_SKILLS entry "${skill}" must belong to CORE_SKILLS`);
+  }
 });
