@@ -91,3 +91,11 @@ test('core/contract.mjs is the single source of truth across core and CLI module
     assert.ok(CORE_SKILLS.includes(skill), `AUTO_INVOKE_SKILLS entry "${skill}" must belong to CORE_SKILLS`);
   }
 });
+
+test('always-resident shared/rules/AGENTS.md stays within context budget (<=60 lines, <=8KiB)', () => {
+  const file = path.join(REPO_ROOT, 'shared', 'rules', 'AGENTS.md');
+  const buf = fs.readFileSync(file);
+  const lines = buf.toString('utf8').split(/\r?\n/).length;
+  assert.ok(lines <= 60, `AGENTS.md has ${lines} lines (budget: <=60)`);
+  assert.ok(buf.byteLength <= 8192, `AGENTS.md is ${buf.byteLength} bytes (budget: <=8192)`);
+});
