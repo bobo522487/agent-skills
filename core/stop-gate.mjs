@@ -1,15 +1,28 @@
 // Host-agnostic async stop boundary gate (single track for both CLI hooks and long-lived hosts like DSH).
 // Zero host-specific path probing; accepts injected stateStore, turnPhase, bypassReason, and commandRunner.
 
-import { execFile } from 'node:child_process';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { execFileAsync, resolveExecBin } from './lib/exec-async.mjs';
 import { readWorkingTreeSnapshot } from './lib/git-status.mjs';
 
 const DEFAULT_MAX_CONTINUES = 2;
 const DEFAULT_COMMAND_TIMEOUT_MS = 15000;
-const DEFAULT_COMMAND_MAX_BUFFER = 10 * 1024 * 1024;
 const VALID_TURN_PHASES = new Set(['fresh-turn', 'hook-retry', 'unknown']);
+
+const RUNNER_SPECS = {
+  pnpm: { bin: 'pnpm', args: ['run', '--silent', 'lint:boundaries'] },
+  yarn: { bin: 'yarn', args: ['--silent', 'run', 'lint:boundaries'] },
+  bun: { bin: 'bun', args: ['run', '--silent', 'lint:boundaries'] },
+  npm: { bin: 'npm', args: ['run', '-s', 'lint:boundaries'] },
+};
+
+const LOCKFILE_RUNNERS = [
+  ['pnpm-lock.yaml', 'pnpm'],
+  ['yarn.lock', 'yarn'],
+  ['bun.lock', 'bun'],
+  ['bun.lockb', 'bun'],
+];
 
 const STATELESS_STORE = Object.freeze({
   stateful: false,
@@ -39,19 +52,11 @@ function normalizeTurnPhase(turnPhase) {
 }
 
 function resolveStateStore(stateStore) {
-  if (stateStore == null) return STATELESS_STORE;
-  return stateStore;
+  return stateStore == null ? STATELESS_STORE : stateStore;
 }
 
 function resolveMaxContinues(maxContinues) {
   return Number.isInteger(maxContinues) && maxContinues > 0 ? maxContinues : DEFAULT_MAX_CONTINUES;
-}
-
-function resolveExecBin(bin, platform = process.platform) {
-  if (platform !== 'win32') return bin;
-  if (bin === 'bun') return 'bun.exe';
-  if (bin === 'npm' || bin === 'pnpm' || bin === 'yarn') return `${bin}.cmd`;
-  return bin;
 }
 
 async function fileExists(targetPath) {
@@ -65,32 +70,12 @@ async function fileExists(targetPath) {
 
 async function detectRunner(ws, pkg) {
   const pmField = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
-  let runner = '';
-  if (['pnpm', 'yarn', 'bun', 'npm'].includes(pmField)) {
-    runner = pmField;
-  } else if (await fileExists(path.join(ws, 'pnpm-lock.yaml'))) {
-    runner = 'pnpm';
-  } else if (await fileExists(path.join(ws, 'yarn.lock'))) {
-    runner = 'yarn';
-  } else if (
-    (await fileExists(path.join(ws, 'bun.lock'))) ||
-    (await fileExists(path.join(ws, 'bun.lockb')))
-  ) {
-    runner = 'bun';
-  } else {
-    runner = 'npm';
-  }
+  if (pmField in RUNNER_SPECS) return RUNNER_SPECS[pmField];
 
-  switch (runner) {
-    case 'pnpm':
-      return { bin: 'pnpm', args: ['run', '--silent', 'lint:boundaries'] };
-    case 'yarn':
-      return { bin: 'yarn', args: ['--silent', 'run', 'lint:boundaries'] };
-    case 'bun':
-      return { bin: 'bun', args: ['run', '--silent', 'lint:boundaries'] };
-    default:
-      return { bin: 'npm', args: ['run', '-s', 'lint:boundaries'] };
+  for (const [lockfile, runner] of LOCKFILE_RUNNERS) {
+    if (await fileExists(path.join(ws, lockfile))) return RUNNER_SPECS[runner];
   }
+  return RUNNER_SPECS.npm;
 }
 
 async function readBoundaryPackage(cwd) {
@@ -174,29 +159,10 @@ function finalizeRunnerResult({ res, bin, stateStore, turnPhase, effectiveCount,
 }
 
 function defaultCommandRunner({ execBin, args, cwd }) {
-  return new Promise((resolve) => {
-    execFile(
-      execBin,
-      args,
-      {
-        cwd,
-        encoding: 'utf8',
-        timeout: DEFAULT_COMMAND_TIMEOUT_MS,
-        maxBuffer: DEFAULT_COMMAND_MAX_BUFFER,
-        windowsHide: true,
-        shell: process.platform === 'win32',
-      },
-      (error, stdout = '', stderr = '') => {
-        if (!error) {
-          resolve({ status: 0, stdout, stderr, error: null });
-          return;
-        }
-        const status = typeof error.code === 'number' ? error.code : 1;
-        const execError =
-          typeof error.code === 'string' || error.killed || Boolean(error.signal) ? error : null;
-        resolve({ status, stdout, stderr, error: execError });
-      }
-    );
+  return execFileAsync(execBin, args, {
+    cwd,
+    timeout: DEFAULT_COMMAND_TIMEOUT_MS,
+    shell: process.platform === 'win32',
   });
 }
 

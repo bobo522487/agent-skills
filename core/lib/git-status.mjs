@@ -1,7 +1,7 @@
 // Deep working-tree snapshot module: owns async Git execution, status parsing, file classification,
 // numstat/diff aggregation, untracked text/binary/size guards, and workspace content fingerprinting.
 
-import { execFile } from 'node:child_process';
+import { execFileAsync } from './exec-async.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -23,22 +23,11 @@ function buildGitEnv() {
 }
 
 function runGit(ws, args, { timeout = 5000, maxBuffer = 10 * 1024 * 1024 } = {}) {
-  return new Promise((resolve) => {
-    execFile(
-      'git',
-      ['-c', 'core.quotepath=false', ...args],
-      { cwd: ws, encoding: 'utf8', timeout, windowsHide: true, maxBuffer, env: buildGitEnv() },
-      (error, stdout = '', stderr = '') => {
-        if (!error) {
-          resolve({ status: 0, stdout, stderr, error: null });
-          return;
-        }
-        const status = typeof error.code === 'number' ? error.code : 1;
-        const execError =
-          typeof error.code === 'string' || error.killed || Boolean(error.signal) ? error : null;
-        resolve({ status, stdout, stderr, error: execError });
-      }
-    );
+  return execFileAsync('git', ['-c', 'core.quotepath=false', ...args], {
+    cwd: ws,
+    env: buildGitEnv(),
+    timeout,
+    maxBuffer,
   });
 }
 
@@ -222,81 +211,73 @@ function parseNumstatZ(stdout, ignoredSet, entryByFile) {
   return { added, deleted };
 }
 
-function unquoteDiffPath(raw) {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed.slice(1, -1);
+const DIFF_CONCURRENCY = 8;
+
+async function mapWithConcurrency(items, limit, fn) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  async function worker() {
+    while (nextIndex < items.length) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      results[idx] = await fn(items[idx], idx);
+    }
   }
-  return trimmed;
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
 }
 
-function extractDiffFilePath(section) {
-  // Prefer unambiguous unified diff headers over `diff --git a/... b/...`
-  // (which breaks when filenames contain ` b/`).
-  const plusMatch = section.match(/^\+\+\+ (?!\/dev\/null$)(?:"?b\/(.+?)"?)$/m);
-  if (plusMatch) return unquoteDiffPath(plusMatch[1]).replace(/\\/g, '/');
-
-  const renameToMatch = section.match(/^rename to (.+)$/m);
-  if (renameToMatch) return unquoteDiffPath(renameToMatch[1]).replace(/\\/g, '/');
-
-  const minusMatch = section.match(/^--- (?!\/dev\/null$)(?:"?a\/(.+?)"?)$/m);
-  if (minusMatch) return unquoteDiffPath(minusMatch[1]).replace(/\\/g, '/');
-
-  const headerMatch = section.match(/^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/m);
-  return headerMatch ? unquoteDiffPath(headerMatch[2]).replace(/\\/g, '/') : '';
+function resolveEntryCategory(entry) {
+  return entry.category === 'ignored' && entry.origCategory ? entry.origCategory : entry.category;
 }
 
-function splitGitDiffByFile(rawDiff) {
-  const sections = [];
-  if (!rawDiff || !rawDiff.trim()) return sections;
-  const parts = rawDiff.split(/(?=^diff --git )/m);
-  for (const part of parts) {
-    const trimmed = part.trimEnd();
-    if (!trimmed) continue;
-    sections.push({ file: extractDiffFilePath(trimmed), text: trimmed });
+async function readTrackedEntryDiff(repoRoot, entry, headExists, timeoutMs) {
+  const pathspecs = entry.origFile ? [entry.origFile, entry.file] : [entry.file];
+  const commands = headExists
+    ? [['diff', '-M', 'HEAD', '--', ...pathspecs]]
+    : [
+        ['diff', '-M', '--cached', '--', ...pathspecs],
+        ['diff', '-M', '--', ...pathspecs],
+      ];
+
+  const chunks = [];
+  for (const args of commands) {
+    const res = await runGit(repoRoot, args, { timeout: timeoutMs });
+    if (res.error || res.status !== 0) return makeGitFailure(res);
+    const trimmed = (res.stdout || '').trimEnd();
+    if (trimmed) chunks.push(trimmed);
   }
-  return sections;
+  return { ok: true, text: chunks.join('\n') };
 }
 
-function buildFileDiffs(diffOutputs, entryByFile, ignoredSet, untrackedPaths, untrackedMap) {
-  const diffsByFile = new Map();
-  const anonymousDiffs = [];
+async function collectFileDiffs(repoRoot, entries, headExists, untrackedMap, timeoutMs) {
+  const trackedEntries = entries.filter((e) => !e.untracked);
+  const trackedResults = await mapWithConcurrency(trackedEntries, DIFF_CONCURRENCY, (entry) =>
+    readTrackedEntryDiff(repoRoot, entry, headExists, timeoutMs)
+  );
 
-  for (const rawDiff of diffOutputs) {
-    for (const sec of splitGitDiffByFile(rawDiff)) {
-      if (!sec.file) {
-        anonymousDiffs.push({ file: '', category: 'ignored', text: sec.text });
-        continue;
-      }
-      if (!entryByFile.has(sec.file) && (ignoredSet.has(sec.file) || isIgnoredFile(sec.file))) {
-        continue;
-      }
-      if (diffsByFile.has(sec.file)) {
-        diffsByFile.set(sec.file, `${diffsByFile.get(sec.file)}\n${sec.text}`);
-      } else {
-        diffsByFile.set(sec.file, sec.text);
-      }
+  const fileDiffs = [];
+  const seenFiles = new Set();
+
+  for (let i = 0; i < trackedEntries.length; i += 1) {
+    const res = trackedResults[i];
+    if (!res.ok) return res;
+    if (!res.text) continue;
+    const entry = trackedEntries[i];
+    seenFiles.add(entry.file);
+    fileDiffs.push({ file: entry.file, category: resolveEntryCategory(entry), text: res.text });
+  }
+
+  for (const entry of entries) {
+    if (!entry.untracked || seenFiles.has(entry.file)) continue;
+    const ud = formatUntrackedDiffFromRes(entry.file, untrackedMap.get(entry.file));
+    if (ud) {
+      fileDiffs.push({ file: entry.file, category: resolveEntryCategory(entry), text: ud.trimEnd() });
     }
   }
 
-  for (const uf of untrackedPaths) {
-    const ud = formatUntrackedDiffFromRes(uf, untrackedMap.get(uf));
-    if (ud && !diffsByFile.has(uf)) {
-      diffsByFile.set(uf, ud.trimEnd());
-    }
-  }
-
-  const namedDiffs = Array.from(diffsByFile.entries()).map(([file, text]) => {
-    const entry = entryByFile.get(file);
-    const category = entry
-      ? entry.category === 'ignored' && entry.origCategory
-        ? entry.origCategory
-        : entry.category
-      : classifyFile(file);
-    return { file, category, text };
-  });
-
-  return [...namedDiffs, ...anonymousDiffs];
+  return { ok: true, fileDiffs };
 }
 
 function computeContentHash(rawStatus, diffOutputs, untrackedCodePaths, untrackedMap) {
@@ -396,9 +377,10 @@ export async function readWorkingTreeSnapshot(
     .sort();
   const untrackedToRead = includeStats || includeDiff ? untrackedAll : untrackedCodeSorted;
 
+  const needRepoRoot = includeDiff || untrackedToRead.length > 0;
   const [headRes, rootRes] = await Promise.all([
     probeHeadCommit(cwd, timeoutMs),
-    untrackedToRead.length > 0 ? resolveRepoRoot(cwd, { timeoutMs }) : Promise.resolve({ ok: true, repoRoot: cwd }),
+    needRepoRoot ? resolveRepoRoot(cwd, { timeoutMs }) : Promise.resolve({ ok: true, repoRoot: cwd }),
   ]);
   if (!headRes.ok) {
     return headRes;
@@ -410,28 +392,28 @@ export async function readWorkingTreeSnapshot(
   const { repoRoot } = rootRes;
 
   const numstatCommands = [];
-  const diffCommands = [];
+  const fingerprintDiffCommands = [];
   if (headExists) {
     if (needNumstat) numstatCommands.push(['diff', '--numstat', '-z', 'HEAD']);
-    if (needDiff) diffCommands.push(['diff', 'HEAD']);
+    if (wantFingerprint) fingerprintDiffCommands.push(['diff', 'HEAD']);
   } else {
     if (needNumstat) {
       numstatCommands.push(['diff', '--numstat', '-z', '--cached']);
       numstatCommands.push(['diff', '--numstat', '-z']);
     }
-    if (needDiff) {
-      diffCommands.push(['diff', '--cached']);
-      diffCommands.push(['diff']);
+    if (wantFingerprint) {
+      fingerprintDiffCommands.push(['diff', '--cached']);
+      fingerprintDiffCommands.push(['diff']);
     }
   }
 
-  const [numstatResults, diffResults, untrackedResults] = await Promise.all([
+  const [numstatResults, fingerprintDiffResults, untrackedResults] = await Promise.all([
     Promise.all(numstatCommands.map((args) => runGit(cwd, args, { timeout: timeoutMs }))),
-    Promise.all(diffCommands.map((args) => runGit(cwd, args, { timeout: timeoutMs }))),
+    Promise.all(fingerprintDiffCommands.map((args) => runGit(cwd, args, { timeout: timeoutMs }))),
     Promise.all(untrackedToRead.map((rel) => readUntrackedFile(repoRoot, rel))),
   ]);
 
-  for (const res of [...numstatResults, ...diffResults]) {
+  for (const res of [...numstatResults, ...fingerprintDiffResults]) {
     if (res.error || res.status !== 0) {
       return makeGitFailure(res);
     }
@@ -443,7 +425,7 @@ export async function readWorkingTreeSnapshot(
   }
 
   const numstatOutputs = numstatResults.map((r) => r.stdout || '');
-  const diffOutputs = diffResults.map((r) => r.stdout || '');
+  const fingerprintDiffOutputs = fingerprintDiffResults.map((r) => r.stdout || '');
 
   let stats = null;
   if (includeStats) {
@@ -460,12 +442,15 @@ export async function readWorkingTreeSnapshot(
     stats = { addedLines, deletedLines };
   }
 
-  const fileDiffs = includeDiff
-    ? buildFileDiffs(diffOutputs, entryByFile, ignoredSet, untrackedAll, untrackedMap)
-    : null;
+  let fileDiffs = null;
+  if (includeDiff) {
+    const diffRes = await collectFileDiffs(repoRoot, entries, headExists, untrackedMap, timeoutMs);
+    if (!diffRes.ok) return diffRes;
+    fileDiffs = diffRes.fileDiffs;
+  }
 
   const contentHash = wantFingerprint
-    ? computeContentHash(rawStatus, diffOutputs, untrackedCodeSorted, untrackedMap)
+    ? computeContentHash(rawStatus, fingerprintDiffOutputs, untrackedCodeSorted, untrackedMap)
     : '';
 
   return {

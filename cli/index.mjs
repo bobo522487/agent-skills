@@ -25,33 +25,6 @@ const GLOBAL_OPTIONS = {
   version: { type: 'boolean', short: 'v', default: false },
 };
 
-const COMMAND_OPTIONS = {
-  init: {
-    ...GLOBAL_OPTIONS,
-    cwd: { type: 'string' },
-    'dry-run': { type: 'boolean', default: false },
-  },
-  install: {
-    ...GLOBAL_OPTIONS,
-    host: { type: 'string' },
-    profile: { type: 'string' },
-    'with-deep-modules': { type: 'boolean', default: false },
-    'with-fast': { type: 'boolean', default: false },
-    init: { type: 'boolean', default: false },
-    cwd: { type: 'string' },
-    'dry-run': { type: 'boolean', default: false },
-  },
-  doctor: {
-    ...GLOBAL_OPTIONS,
-    host: { type: 'string' },
-    profile: { type: 'string' },
-  },
-};
-
-const KNOWN_OPTION_FLAGS = new Set(
-  Object.values(COMMAND_OPTIONS).flatMap((opts) => Object.keys(opts).map((key) => `--${key}`))
-);
-
 export class CliUsageError extends Error {
   constructor(message) {
     super(message);
@@ -97,6 +70,96 @@ function requireNonEmptyFlag(values, key) {
   return values[key];
 }
 
+const COMMANDS = {
+  init: {
+    options: {
+      ...GLOBAL_OPTIONS,
+      cwd: { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
+    },
+    parse(values, base) {
+      const rawCwd = requireNonEmptyFlag(values, 'cwd');
+      return {
+        cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
+        dryRun: Boolean(values['dry-run']),
+        ...base,
+      };
+    },
+    async run(opts) {
+      return scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
+    },
+  },
+  install: {
+    options: {
+      ...GLOBAL_OPTIONS,
+      host: { type: 'string' },
+      profile: { type: 'string' },
+      'with-deep-modules': { type: 'boolean', default: false },
+      'with-fast': { type: 'boolean', default: false },
+      init: { type: 'boolean', default: false },
+      cwd: { type: 'string' },
+      'dry-run': { type: 'boolean', default: false },
+    },
+    parse(values, base) {
+      const host = requireNonEmptyFlag(values, 'host');
+      const profile = requireNonEmptyFlag(values, 'profile');
+      const rawCwd = requireNonEmptyFlag(values, 'cwd');
+      const init = Boolean(values.init);
+
+      if (!base.help && !base.version) {
+        if (rawCwd !== undefined && !init) {
+          throw new CliUsageError('Option "--cwd" requires "--init" for command "install"');
+        }
+        if (host !== undefined) resolveSelectedHosts(host);
+      }
+
+      return {
+        host,
+        profile,
+        withDeepModules: Boolean(values['with-deep-modules']),
+        withFast: Boolean(values['with-fast']),
+        init,
+        cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
+        dryRun: Boolean(values['dry-run']),
+        ...base,
+      };
+    },
+    async run(opts) {
+      const adapters = resolveSelectedHosts(opts.host ?? 'antigravity');
+      const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
+      if (!opts.dryRun) clearUpdateCache({ env: process.env });
+      if (opts.init) {
+        results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
+      }
+      return { ok: true, results };
+    },
+  },
+  doctor: {
+    options: {
+      ...GLOBAL_OPTIONS,
+      host: { type: 'string' },
+      profile: { type: 'string' },
+    },
+    parse(values, base) {
+      const host = requireNonEmptyFlag(values, 'host');
+      const profile = requireNonEmptyFlag(values, 'profile');
+      if (!base.help && !base.version && host !== undefined) {
+        resolveSelectedHosts(host);
+      }
+      return { host, profile, ...base };
+    },
+    run(opts) {
+      const adapters = resolveSelectedHosts(opts.host ?? 'all');
+      const hosts = adapters.map((adapter) => adapter.doctor(process.env, opts));
+      return { repoRoot: REPO_ROOT, hosts };
+    },
+  },
+};
+
+const KNOWN_OPTION_FLAGS = new Set(
+  Object.values(COMMANDS).flatMap((spec) => Object.keys(spec.options).map((key) => `--${key}`))
+);
+
 export function parseCliArgs(argv) {
   const [rawCmd, ...rest] = argv;
   if (!rawCmd || rawCmd === 'help' || rawCmd === '--help' || rawCmd === '-h') {
@@ -105,8 +168,8 @@ export function parseCliArgs(argv) {
   if (rawCmd === '--version' || rawCmd === '-v') {
     return { cmd: 'version', opts: {} };
   }
-  const commandOptions = COMMAND_OPTIONS[rawCmd];
-  if (!commandOptions) {
+  const spec = COMMANDS[rawCmd];
+  if (!spec) {
     throw new CliUsageError(`Unknown command "${rawCmd}"`);
   }
 
@@ -116,7 +179,7 @@ export function parseCliArgs(argv) {
       args: rest,
       strict: true,
       allowPositionals: false,
-      options: commandOptions,
+      options: spec.options,
     }));
   } catch (err) {
     const unknownMatch = err?.message?.match(/Unknown option '([^']+)'/);
@@ -130,68 +193,8 @@ export function parseCliArgs(argv) {
     throw new CliUsageError(err.message);
   }
 
-  const help = Boolean(values.help);
-  const version = Boolean(values.version);
-
-  if (rawCmd === 'init') {
-    const rawCwd = requireNonEmptyFlag(values, 'cwd');
-    return {
-      cmd: rawCmd,
-      opts: {
-        cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
-        dryRun: Boolean(values['dry-run']),
-        help,
-        version,
-      },
-    };
-  }
-
-  if (rawCmd === 'install') {
-    const host = requireNonEmptyFlag(values, 'host');
-    const profile = requireNonEmptyFlag(values, 'profile');
-    const rawCwd = requireNonEmptyFlag(values, 'cwd');
-    const init = Boolean(values.init);
-
-    if (!help && !version) {
-      if (rawCwd !== undefined && !init) {
-        throw new CliUsageError('Option "--cwd" requires "--init" for command "install"');
-      }
-      if (host !== undefined) {
-        resolveSelectedHosts(host);
-      }
-    }
-
-    return {
-      cmd: rawCmd,
-      opts: {
-        host,
-        profile,
-        withDeepModules: Boolean(values['with-deep-modules']),
-        withFast: Boolean(values['with-fast']),
-        init,
-        cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
-        dryRun: Boolean(values['dry-run']),
-        help,
-        version,
-      },
-    };
-  }
-
-  const host = requireNonEmptyFlag(values, 'host');
-  const profile = requireNonEmptyFlag(values, 'profile');
-  if (!help && !version && host !== undefined) {
-    resolveSelectedHosts(host);
-  }
-
-  return {
-    cmd: rawCmd,
-    opts: {
-      host,
-      profile,
-      help,
-      version,
-    },
-  };
+  const base = { help: Boolean(values.help), version: Boolean(values.version) };
+  return { cmd: rawCmd, opts: spec.parse(values, base) };
 }
 
 async function main() {
@@ -207,28 +210,8 @@ async function main() {
     return;
   }
 
-  if (cmd === 'init') {
-    const res = await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
-    process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
-    return;
-  }
-
-  if (cmd === 'install') {
-    const adapters = resolveSelectedHosts(opts.host ?? 'antigravity');
-    const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
-    if (!opts.dryRun) clearUpdateCache({ env: process.env });
-    if (opts.init) {
-      results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
-    }
-    process.stdout.write(`${JSON.stringify({ ok: true, results }, null, 2)}\n`);
-    return;
-  }
-
-  if (cmd === 'doctor') {
-    const adapters = resolveSelectedHosts(opts.host ?? 'all');
-    const hosts = adapters.map((adapter) => adapter.doctor(process.env, opts));
-    process.stdout.write(`${JSON.stringify({ repoRoot: REPO_ROOT, hosts }, null, 2)}\n`);
-  }
+  const output = await COMMANDS[cmd].run(opts);
+  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
 }
 
 if (isMainModule(import.meta.url)) {

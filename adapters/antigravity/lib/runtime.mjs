@@ -1,21 +1,9 @@
 // Antigravity adapter runtime: fail-open stdin/workspace parsing, plugin paths, agy-fast detection, and file state store.
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-
-function safeHome(env = process.env) {
-  if (!env || typeof env !== 'object') return '';
-  const explicitHome =
-    process.platform === 'win32' ? env.USERPROFILE || env.HOME : env.HOME || env.USERPROFILE;
-  if (explicitHome) return explicitHome;
-  if (env !== process.env) return '';
-  try {
-    return os.homedir();
-  } catch {
-    return '';
-  }
-}
+import { atomicWriteFile, safeRemove } from '../../../core/lib/fs-atomic.mjs';
+import { getAntigravityPluginCandidates } from '../../../core/lib/host-paths.mjs';
 
 export function readHookPayload() {
   try {
@@ -44,18 +32,7 @@ export function resolveWorkspace(payload) {
   }
 }
 
-export function getPluginCandidates(pluginName = 'sdd-forge', env = process.env) {
-  const home = safeHome(env);
-  return [
-    ...new Set(
-      [
-        env?.GEMINI_HOME ? path.join(env.GEMINI_HOME, 'config', 'plugins', pluginName) : '',
-        home ? path.join(home, '.gemini', 'config', 'plugins', pluginName) : '',
-        home ? path.join(home, '.agents', 'plugins', pluginName) : '',
-      ].filter(Boolean)
-    ),
-  ];
-}
+export const getPluginCandidates = getAntigravityPluginCandidates;
 
 export function hasAgyFast(ws, env = process.env) {
   const dirs = [
@@ -92,32 +69,10 @@ export function createFileStateStore(stateFile) {
     },
     set(state) {
       if (!stateFile) return;
-      const dir = path.dirname(stateFile);
-      const nonce = Math.random().toString(36).slice(2, 8);
-      const tmpFile = path.join(dir, `.${path.basename(stateFile)}.${process.pid}.${nonce}.tmp`);
-      try {
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(
-          tmpFile,
-          JSON.stringify({ count: state.count, contentHash: state.contentHash }),
-          'utf8'
-        );
-        fs.renameSync(tmpFile, stateFile);
-      } catch {
-        try {
-          fs.rmSync(tmpFile, { force: true });
-        } catch {
-          // fail-open
-        }
-      }
+      atomicWriteFile(stateFile, JSON.stringify({ count: state.count, contentHash: state.contentHash }));
     },
     clear() {
-      if (!stateFile) return;
-      try {
-        fs.rmSync(stateFile, { force: true });
-      } catch {
-        // fail-open
-      }
+      safeRemove(stateFile);
     },
   };
 }

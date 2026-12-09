@@ -103,11 +103,11 @@ test('matchHighRisk catches camelCase auth/proto, reports all categories per fil
   assert.deepEqual(
     hits.map((h) => `${h.category}:${h.file}`),
     [
-      '鉴权:src/useAuth.ts',
-      '鉴权:src/OAuthClient.ts',
-      'API 契约:api/user.proto',
-      'DB 迁移:migrations/001_add_oauth.sql',
-      '鉴权:migrations/001_add_oauth.sql',
+      'auth:src/useAuth.ts',
+      'auth:src/OAuthClient.ts',
+      'api-contract:api/user.proto',
+      'db-migration:migrations/001_add_oauth.sql',
+      'auth:migrations/001_add_oauth.sql',
     ]
   );
 });
@@ -224,7 +224,7 @@ test('real git mv renames preserve high-risk code renamed to ignored paths acros
     assert.deepEqual(scope.changedFiles, ['src/auth.ts', 'src/new.js']);
     assert.deepEqual(scope.ignoredFiles, ['pnpm-lock.yaml']);
     assert.equal(scope.addedLines, 2);
-    assert.deepEqual(scope.highRiskHits, [{ category: '鉴权', file: 'src/auth.ts' }]);
+    assert.deepEqual(scope.highRiskHits, [{ category: 'auth', file: 'src/auth.ts' }]);
     assert.equal(scope.route, 'dual-axis-high-risk');
     assert.match(scope.diff, /foo\.min\.js/);
   } finally {
@@ -1128,6 +1128,29 @@ test('doc-contract derives CORE_DOCS from TEMPLATE_DOCS and scaffolds idempotent
     assert.equal(r1.actions.filter((a) => a.status === 'add').length, TEMPLATE_DOCS.length);
     const idx = inspectWorkspace(dir);
     assert.equal(idx.docs.length, TEMPLATE_DOCS.length);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('readWorkingTreeSnapshot keeps file diffs intact when file content contains diff --git lines', async () => {
+  const dir = makeTempGitRepo({ withCommit: true });
+  try {
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'src', 'fixture.js'), 'export const a = 1;\n');
+    spawnSync('git', ['add', '.'], { cwd: dir, stdio: 'ignore' });
+    spawnSync('git', ['commit', '-m', 'add fixture'], { cwd: dir, stdio: 'ignore' });
+
+    fs.writeFileSync(
+      path.join(dir, 'src', 'fixture.js'),
+      'export const sample = `\ndiff --git a/fake.js b/fake.js\n+++ b/fake.js\n`;\n'
+    );
+
+    const snap = await readWorkingTreeSnapshot(dir, { includeDiff: true });
+    assert.equal(snap.ok, true);
+    assert.equal(snap.fileDiffs.length, 1);
+    assert.equal(snap.fileDiffs[0].file, 'src/fixture.js');
+    assert.match(snap.fileDiffs[0].text, /diff --git a\/fake\.js b\/fake\.js/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
