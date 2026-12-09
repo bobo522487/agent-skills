@@ -1697,29 +1697,59 @@ test('installAntigravityHost rolls back on enable failure/timeout, cleans temp d
   }
 });
 
-test('geminiAdapter installs a runnable .js skill bundle atomically and doctor verifies health and .mjs isolation', () => {
+test('geminiAdapter installs sdd-forge + all 12 upstream CORE_SKILLS atomically and doctor verifies health', () => {
   const skillsRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gemini-skills-'));
+  const fakeUpstream = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gemini-upstream-'));
   try {
     const env = { GEMINI_SKILLS_DIR: skillsRoot };
+
+    // Build a deterministic offline fixture of mattpocock/skills layout
+    for (const skill of CORE_SKILLS) {
+      const cat = skill === 'writing-for-agents' ? 'productivity' : 'engineering';
+      const dir = path.join(fakeUpstream, 'skills', cat, skill);
+      fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'agents', 'openai.yaml'), 'name: ignored\n', 'utf8');
+      const extraFrontmatter = skill === 'implement' ? 'disable-model-invocation: true\n' : '';
+      fs.writeFileSync(
+        path.join(dir, 'SKILL.md'),
+        `---\nname: ${skill}\ndescription: test ${skill}\n${extraFrontmatter}---\n# ${skill}\n`,
+        'utf8'
+      );
+    }
+    const grillingDir = path.join(fakeUpstream, 'skills', 'productivity', 'grilling');
+    fs.mkdirSync(grillingDir, { recursive: true });
+    fs.writeFileSync(path.join(grillingDir, 'SKILL.md'), '---\nname: grilling\n---\n# Grilling\n', 'utf8');
 
     const dry = installGeminiHost(REPO_ROOT, { dryRun: true, env });
     assert.equal(dry.host, 'gemini');
     assert.equal(dry.dryRun, true);
+    assert.deepEqual(dry.upstreamSkills, [...CORE_SKILLS]);
     assert.equal(fs.existsSync(dry.targetDir), false);
 
     const beforeDoc = doctorGeminiHost(env);
     assert.equal(beforeDoc.skillInstalled, false);
-    assert.ok(beforeDoc.missingFiles.includes('SKILL.md'));
+    assert.equal(beforeDoc.upstreamSkillsInstalled, false);
+    assert.equal(beforeDoc.healthy, false);
+    assert.equal(beforeDoc.upstreamSkillIssues.length, CORE_SKILLS.length);
 
-    const res = geminiAdapter.install(REPO_ROOT, { env });
+    const res = geminiAdapter.install(REPO_ROOT, { env, upstreamSourceDir: fakeUpstream });
     assert.equal(res.host, 'gemini');
     assert.equal(res.installed, true);
     assert.equal(res.skillName, 'sdd-forge');
+    assert.deepEqual(res.upstreamSkills, [...CORE_SKILLS]);
+
+    // Verify self-contained grill-with-docs bundling and agents/openai.yaml exclusion
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'grill-with-docs', 'references', 'grilling.md')), true);
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'grill-with-docs', 'references', 'domain-modeling.md')), true);
+    assert.equal(fs.existsSync(path.join(skillsRoot, 'implement', 'agents')), false);
 
     const healthyDoc = geminiAdapter.doctor(env);
     assert.equal(healthyDoc.skillInstalled, true);
+    assert.equal(healthyDoc.upstreamSkillsInstalled, true);
+    assert.equal(healthyDoc.healthy, true);
     assert.deepEqual(healthyDoc.missingFiles, []);
     assert.deepEqual(healthyDoc.disallowedMjsFiles, []);
+    assert.deepEqual(healthyDoc.upstreamSkillIssues, []);
 
     const runScope = spawnSync(
       process.execPath,
@@ -1740,13 +1770,23 @@ test('geminiAdapter installs a runnable .js skill bundle atomically and doctor v
     const parsedDoc = JSON.parse(cliDoc.stdout);
     assert.equal(parsedDoc.hosts.length, 1);
     assert.equal(parsedDoc.hosts[0].host, 'gemini');
-    assert.equal(parsedDoc.hosts[0].skillInstalled, true);
+    assert.equal(parsedDoc.hosts[0].healthy, true);
 
+    // Detect unpatched AUTO_INVOKE_SKILLS and leaked .mjs
+    fs.writeFileSync(
+      path.join(skillsRoot, 'implement', 'SKILL.md'),
+      '---\nname: implement\ndisable-model-invocation: true\n---\n',
+      'utf8'
+    );
     fs.writeFileSync(path.join(res.targetDir, 'scripts', 'leak.mjs'), 'export {};\n', 'utf8');
-    const leakedDoc = doctorGeminiHost(env);
-    assert.equal(leakedDoc.skillInstalled, false);
-    assert.deepEqual(leakedDoc.disallowedMjsFiles, ['scripts/leak.mjs']);
+    const brokenDoc = doctorGeminiHost(env);
+    assert.equal(brokenDoc.skillInstalled, false);
+    assert.equal(brokenDoc.upstreamSkillsInstalled, false);
+    assert.equal(brokenDoc.healthy, false);
+    assert.deepEqual(brokenDoc.disallowedMjsFiles, ['scripts/leak.mjs']);
+    assert.deepEqual(brokenDoc.upstreamSkillIssues, [{ skill: 'implement', status: 'unpatched' }]);
   } finally {
     fs.rmSync(skillsRoot, { recursive: true, force: true });
+    fs.rmSync(fakeUpstream, { recursive: true, force: true });
   }
 });
