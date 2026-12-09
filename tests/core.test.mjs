@@ -1250,3 +1250,29 @@ test('evaluateStopGate prefers package.json#sddForge.gate over default lint:boun
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('evaluateStopGate prompts to attack shared premise when reaching maxContinues', async () => {
+  const dir = makeTempGitRepo({ withCommit: true });
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 't', scripts: { 'lint:boundaries': 'echo fail' } }),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), 'export const v = 1;\n', 'utf8');
+
+    const store = createMemoryStateStore();
+    const failRunner = async () => ({ status: 1, stdout: '', stderr: 'boundary error', error: null });
+
+    const first = await evaluateStopGate({ cwd: dir, stateStore: store, maxContinues: 2, commandRunner: failRunner });
+    assert.equal(first.decision, 'continue');
+    assert.match(first.reason, /第 1\/2 次拦截/);
+
+    const second = await evaluateStopGate({ cwd: dir, stateStore: store, maxContinues: 2, commandRunner: failRunner });
+    assert.equal(second.decision, 'continue');
+    assert.match(second.reason, /第 2\/2 次拦截/);
+    assert.match(second.reason, /共享的隐含前提并推翻它/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
