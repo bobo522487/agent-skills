@@ -201,9 +201,13 @@ function finalizeFailureResult({
   const stepName = formatStepLabel(bin, label);
   const combined = `${res.stdout || ''}\n${res.stderr || ''}`.trim();
   const excerpt = combined.split(/\r?\n/).slice(0, 30).join('\n');
+  const guidance =
+    nextCount >= maxContinues
+      ? `已达 ${maxContinues} 轮上限，停止沿同一前提盲修：先用一句话写出前 ${maxContinues} 轮共享的隐含前提并推翻它，或直接 /rewind`
+      : `请修复后重跑；满 ${maxContinues} 轮仍失败请先推翻共享前提或 /rewind`;
   const message = excerpt
-    ? `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，请修复后重跑；满 ${maxContinues} 轮仍失败请停止盲修并建议 /rewind）：\n${excerpt}`
-    : `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，请修复后重跑）。`;
+    ? `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，${guidance}）：\n${excerpt}`
+    : `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，${guidance}）。`;
 
   return {
     decision: 'continue',
