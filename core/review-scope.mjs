@@ -144,12 +144,17 @@ function matchHighRisk(files) {
   return hits;
 }
 
-export async function computeReviewScope(ws, { withDiff = false, maxDiffLines = 600 } = {}) {
-  const snap = await readWorkingTreeSnapshot(ws, {
-    includeStats: true,
-    includeDiff: withDiff,
-    timeoutMs: 5000,
-  });
+export async function computeReviewScope(
+  ws,
+  { withDiff = false, maxDiffLines = 600, snapshot = null } = {}
+) {
+  const snap =
+    snapshot ||
+    (await readWorkingTreeSnapshot(ws, {
+      includeStats: true,
+      includeDiff: withDiff,
+      timeoutMs: 5000,
+    }));
   if (!snap.ok) {
     const error =
       snap.reason === 'not-a-git-repo' || snap.reason === 'git-unavailable'

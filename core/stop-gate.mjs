@@ -2,6 +2,7 @@
 // Supports configurable fail-fast multi-command gates (.sdd-forge.json or package.json#sddForge.gate)
 // with fallback to package.json scripts["lint:boundaries"].
 
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { execFileAsync } from './lib/process-runner.mjs';
@@ -11,19 +12,21 @@ const DEFAULT_MAX_CONTINUES = 2;
 const DEFAULT_COMMAND_TIMEOUT_MS = 15000;
 const VALID_TURN_PHASES = new Set(['fresh-turn', 'hook-retry', 'unknown']);
 
-const RUNNER_SPECS = {
-  pnpm: { bin: 'pnpm', args: ['run', '--silent', 'lint:boundaries'] },
-  yarn: { bin: 'yarn', args: ['--silent', 'run', 'lint:boundaries'] },
-  bun: { bin: 'bun', args: ['run', '--silent', 'lint:boundaries'] },
-  npm: { bin: 'npm', args: ['run', '-s', 'lint:boundaries'] },
-};
+const NODE_PM_RUNNERS = Object.freeze({
+  pnpm: (script) => ['pnpm', 'run', '--silent', script],
+  yarn: (script) => ['yarn', '--silent', 'run', script],
+  bun: (script) => ['bun', 'run', '--silent', script],
+  npm: (script) => ['npm', 'run', '-s', script],
+});
 
-const LOCKFILE_RUNNERS = [
+const NODE_LOCKFILES = Object.freeze([
   ['pnpm-lock.yaml', 'pnpm'],
   ['yarn.lock', 'yarn'],
   ['bun.lock', 'bun'],
   ['bun.lockb', 'bun'],
-];
+]);
+
+const NODE_GATE_SCRIPT_CANDIDATES = Object.freeze(['lint:boundaries', 'typecheck', 'lint', 'test']);
 
 const STATELESS_STORE = Object.freeze({
   stateful: false,
@@ -104,14 +107,98 @@ function parseGateSpecs(rawGate) {
   return rawGate.map(normalizeGateEntry).filter(Boolean);
 }
 
-async function detectRunner(ws, pkg) {
-  const pmField = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
-  if (pmField in RUNNER_SPECS) return RUNNER_SPECS[pmField];
-
-  for (const [lockfile, runner] of LOCKFILE_RUNNERS) {
-    if (await fileExists(path.join(ws, lockfile))) return RUNNER_SPECS[runner];
+function readJsonSafeSync(filePath) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
   }
-  return RUNNER_SPECS.npm;
+}
+
+function detectNodePackageManagerSync(repoRoot, pkg) {
+  const pmField = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
+  if (pmField in NODE_PM_RUNNERS) return pmField;
+  for (const [lockfile, pm] of NODE_LOCKFILES) {
+    if (fs.existsSync(path.join(repoRoot, lockfile))) return pm;
+  }
+  return 'npm';
+}
+
+function detectDefaultGate(repoRoot) {
+  const pkgPath = path.join(repoRoot, 'package.json');
+  const pkg = readJsonSafeSync(pkgPath);
+  if (pkg?.scripts && typeof pkg.scripts === 'object') {
+    const pm = detectNodePackageManagerSync(repoRoot, pkg);
+    const makeCmd = NODE_PM_RUNNERS[pm];
+    const gate = [];
+    for (const script of NODE_GATE_SCRIPT_CANDIDATES) {
+      const body = pkg.scripts[script];
+      if (typeof body !== 'string' || !body.trim()) continue;
+      if (script === 'test' && /no test specified/i.test(body)) continue;
+      gate.push(makeCmd(script));
+      if (gate.length >= 3) break;
+    }
+    if (gate.length > 0) return gate;
+  }
+
+  const pyprojectPath = path.join(repoRoot, 'pyproject.toml');
+  if (fs.existsSync(pyprojectPath) || fs.existsSync(path.join(repoRoot, 'pytest.ini'))) {
+    const raw = fs.existsSync(pyprojectPath) ? fs.readFileSync(pyprojectPath, 'utf8') : '';
+    const gate = [];
+    if (/\[tool\.ruff\b/.test(raw)) gate.push(['ruff', 'check', '.']);
+    if (/\[tool\.pytest\b/.test(raw) || fs.existsSync(path.join(repoRoot, 'pytest.ini'))) {
+      gate.push(['pytest', '-q']);
+    }
+    if (gate.length > 0) return gate;
+  }
+
+  if (fs.existsSync(path.join(repoRoot, 'Cargo.toml'))) {
+    return [
+      ['cargo', 'check', '--quiet'],
+      ['cargo', 'test', '--quiet'],
+    ];
+  }
+
+  if (fs.existsSync(path.join(repoRoot, 'go.mod'))) {
+    return [['go', 'test', './...']];
+  }
+
+  return [];
+}
+
+export function scaffoldGateConfig(repoRoot, { dryRun = false } = {}) {
+  const configPath = path.join(repoRoot, '.sdd-forge.json');
+  const pkg = readJsonSafeSync(path.join(repoRoot, 'package.json'));
+  const hasPkgGate = Array.isArray(pkg?.sddForge?.gate) && pkg.sddForge.gate.length > 0;
+  if (fs.existsSync(configPath) || hasPkgGate) {
+    return { file: configPath, status: 'skip' };
+  }
+
+  const gate = detectDefaultGate(repoRoot);
+  if (gate.length === 0) {
+    return { file: configPath, status: 'unconfigured' };
+  }
+
+  if (!dryRun) {
+    fs.writeFileSync(configPath, `${JSON.stringify({ gate }, null, 2)}\n`, 'utf8');
+  }
+  return { file: configPath, status: dryRun ? 'would-add' : 'add', gate };
+}
+
+function buildRunnerSpec(pm, script) {
+  const cmd = (NODE_PM_RUNNERS[pm] || NODE_PM_RUNNERS.npm)(script);
+  return { bin: cmd[0], args: cmd.slice(1) };
+}
+
+async function detectRunner(ws, pkg, script = 'lint:boundaries') {
+  const pmField = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
+  if (pmField in NODE_PM_RUNNERS) return buildRunnerSpec(pmField, script);
+
+  for (const [lockfile, runner] of NODE_LOCKFILES) {
+    if (await fileExists(path.join(ws, lockfile))) return buildRunnerSpec(runner, script);
+  }
+  return buildRunnerSpec('npm', script);
 }
 
 async function resolveGatePlan(cwd) {
@@ -142,7 +229,7 @@ async function resolveGatePlan(cwd) {
 function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, turnPhase, maxContinues }) {
   if (!hasCodeChanges) {
     stateStore.clear();
-    return { done: true, result: { decision: 'allow', reason: 'no-code-changes' } };
+    return { done: true, result: { decision: 'allow', status: 'no-code-changes', reason: 'no-code-changes' } };
   }
 
   const prevState = stateStore.get();
@@ -155,7 +242,7 @@ function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, turnPhas
       if (contentHash && contentHash !== prevState.contentHash) {
         stateStore.set({ count: effectiveCount, contentHash });
       }
-      return { done: true, result: { decision: 'allow', reason: 'max-continues-reached', contentHash } };
+      return { done: true, result: { decision: 'allow', status: 'max-continues-reached', reason: 'max-continues-reached', contentHash } };
     }
     effectiveCount = 0;
   }
@@ -184,24 +271,29 @@ function finalizeFailureResult({
       typeof res.error === 'string'
         ? res.error
         : res.error.code || res.error.message || 'unknown error';
+    const detail = `[SDD Forge] ${formatStepLabel(bin, label)} 执行异常：${errorMessage}`;
     if (!failOnRunnerError) {
       return {
         decision: 'allow',
+        status: 'runner-error',
         reason: 'runner-error',
+        detail,
         runner: bin,
         error: errorMessage,
       };
     }
     return {
       decision: 'continue',
-      reason: `[SDD Forge] ${formatStepLabel(bin, label)} 执行异常：${errorMessage}`,
+      status: 'runner-error',
+      reason: detail,
+      detail,
       runner: bin,
       error: errorMessage,
     };
   }
 
   if (!stateStore.stateful && turnPhase === 'hook-retry') {
-    return { decision: 'allow', reason: 'stateless-retry-guard', runner: bin, contentHash };
+    return { decision: 'allow', status: 'max-continues-reached', reason: 'stateless-retry-guard', runner: bin, contentHash };
   }
 
   const nextCount = effectiveCount + 1;
@@ -220,7 +312,9 @@ function finalizeFailureResult({
 
   return {
     decision: 'continue',
+    status: 'failed',
     reason: message,
+    detail: message,
     runner: bin,
     count: nextCount,
     maxContinues,
@@ -257,19 +351,20 @@ export async function evaluateStopGate({
   turnPhase = 'unknown',
   bypassReason = '',
   forceGate = false,
+  snapshot = null,
   commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
   maxContinues = DEFAULT_MAX_CONTINUES,
   commandRunner = defaultCommandRunner,
 } = {}) {
-  if (!cwd) return { decision: 'allow', reason: 'no-workspace' };
+  if (!cwd) return { decision: 'allow', status: 'no-workspace', reason: 'no-workspace' };
   if (bypassReason) {
-    return { decision: 'allow', bypassed: true, bypassReason };
+    return { decision: 'allow', status: 'bypassed', bypassed: true, bypassReason };
   }
 
   // O(1) short-circuit before scanning git status / diff / SHA-256.
   const gatePlan = await resolveGatePlan(cwd);
   if (!gatePlan.ok) {
-    return { decision: 'allow', reason: gatePlan.reason };
+    return { decision: 'allow', status: 'unconfigured', reason: gatePlan.reason };
   }
 
   const effectiveStore = resolveStateStore(stateStore);
@@ -278,7 +373,7 @@ export async function evaluateStopGate({
 
   const snap = forceGate
     ? { ok: true, hasEffectiveCodeChanges: true, contentHash: 'ci-force-gate' }
-    : await readWorkingTreeSnapshot(cwd, { includeFingerprint: true, timeoutMs: 3000 });
+    : snapshot || (await readWorkingTreeSnapshot(cwd, { includeFingerprint: true, timeoutMs: 3000 }));
   const hasCodeChanges = forceGate ? true : snap.ok ? snap.hasEffectiveCodeChanges : true;
   const contentHash = snap.ok ? snap.contentHash : '';
   const gate = evaluateCounterGate({
@@ -310,5 +405,5 @@ export async function evaluateStopGate({
   }
 
   effectiveStore.clear();
-  return { decision: 'allow', reason: 'passed', runner: lastBin, contentHash: gate.contentHash };
+  return { decision: 'allow', status: 'passed', reason: 'passed', runner: lastBin, contentHash: gate.contentHash };
 }

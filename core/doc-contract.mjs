@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CORE_DOCS, TEMPLATE_DOCS } from './contract.mjs';
+import { scaffoldGateConfig } from './stop-gate.mjs';
 import { resolveRepoRoot } from './lib/git-status.mjs';
 
 function countScratchAssets(ws) {
@@ -95,102 +96,8 @@ export function buildWorkspaceNotice(ws, { reviewScopeScript = '' } = {}) {
   );
 }
 
-const NODE_PM_RUNNERS = Object.freeze({
-  pnpm: (script) => ['pnpm', 'run', '--silent', script],
-  yarn: (script) => ['yarn', '--silent', 'run', script],
-  bun: (script) => ['bun', 'run', '--silent', script],
-  npm: (script) => ['npm', 'run', '-s', script],
-});
-
-const NODE_LOCKFILES = Object.freeze([
-  ['pnpm-lock.yaml', 'pnpm'],
-  ['yarn.lock', 'yarn'],
-  ['bun.lock', 'bun'],
-  ['bun.lockb', 'bun'],
-]);
-
-const NODE_GATE_SCRIPT_CANDIDATES = Object.freeze(['lint:boundaries', 'typecheck', 'lint', 'test']);
 const BOOTSTRAP_PROMPT =
   '请扫描当前代码库的目录结构、入口、核心模块与依赖关系，基于真实代码填充 docs/architecture.md 与 GLOSSARY.md（不编造未出现的概念）。';
-
-function readJsonSafe(filePath) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function detectNodePackageManager(repoRoot, pkg) {
-  const pmField = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
-  if (pmField in NODE_PM_RUNNERS) return pmField;
-  for (const [lockfile, pm] of NODE_LOCKFILES) {
-    if (fs.existsSync(path.join(repoRoot, lockfile))) return pm;
-  }
-  return 'npm';
-}
-
-function detectDefaultGate(repoRoot) {
-  const pkgPath = path.join(repoRoot, 'package.json');
-  const pkg = readJsonSafe(pkgPath);
-  if (pkg?.scripts && typeof pkg.scripts === 'object') {
-    const pm = detectNodePackageManager(repoRoot, pkg);
-    const makeCmd = NODE_PM_RUNNERS[pm];
-    const gate = [];
-    for (const script of NODE_GATE_SCRIPT_CANDIDATES) {
-      const body = pkg.scripts[script];
-      if (typeof body !== 'string' || !body.trim()) continue;
-      if (script === 'test' && /no test specified/i.test(body)) continue;
-      gate.push(makeCmd(script));
-      if (gate.length >= 3) break;
-    }
-    if (gate.length > 0) return gate;
-  }
-
-  const pyprojectPath = path.join(repoRoot, 'pyproject.toml');
-  if (fs.existsSync(pyprojectPath) || fs.existsSync(path.join(repoRoot, 'pytest.ini'))) {
-    const raw = fs.existsSync(pyprojectPath) ? fs.readFileSync(pyprojectPath, 'utf8') : '';
-    const gate = [];
-    if (/\[tool\.ruff\b/.test(raw)) gate.push(['ruff', 'check', '.']);
-    if (/\[tool\.pytest\b/.test(raw) || fs.existsSync(path.join(repoRoot, 'pytest.ini'))) {
-      gate.push(['pytest', '-q']);
-    }
-    if (gate.length > 0) return gate;
-  }
-
-  if (fs.existsSync(path.join(repoRoot, 'Cargo.toml'))) {
-    return [
-      ['cargo', 'check', '--quiet'],
-      ['cargo', 'test', '--quiet'],
-    ];
-  }
-
-  if (fs.existsSync(path.join(repoRoot, 'go.mod'))) {
-    return [['go', 'test', './...']];
-  }
-
-  return [];
-}
-
-function scaffoldGateConfig(repoRoot, { dryRun = false } = {}) {
-  const configPath = path.join(repoRoot, '.sdd-forge.json');
-  const pkg = readJsonSafe(path.join(repoRoot, 'package.json'));
-  const hasPkgGate = Array.isArray(pkg?.sddForge?.gate) && pkg.sddForge.gate.length > 0;
-  if (fs.existsSync(configPath) || hasPkgGate) {
-    return { file: configPath, status: 'skip' };
-  }
-
-  const gate = detectDefaultGate(repoRoot);
-  if (gate.length === 0) {
-    return { file: configPath, status: 'unconfigured' };
-  }
-
-  if (!dryRun) {
-    fs.writeFileSync(configPath, `${JSON.stringify({ gate }, null, 2)}\n`, 'utf8');
-  }
-  return { file: configPath, status: dryRun ? 'would-add' : 'add', gate };
-}
 
 const AGENTS_GUIDE_COMPAT_NAMES = ['AGENTS.md', 'agents.md', 'Agents.md', 'CLAUDE.md', 'Claude.md', 'claude.md'];
 const AGENTS_MANAGED_START = '<!-- sdd-forge:start -->';
