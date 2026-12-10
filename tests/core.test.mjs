@@ -22,7 +22,7 @@ import { buildWorkspaceNotice, scaffoldDocs } from '../core/doc-contract.mjs';
 import * as reviewScopeMod from '../core/review-scope.mjs';
 import { computeReviewScope } from '../core/review-scope.mjs';
 import * as stopGateMod from '../core/stop-gate.mjs';
-import { createMemoryStateStore, evaluateStopGate } from '../core/stop-gate.mjs';
+import { createMemoryStateStore, evaluateStopGate, scaffoldGateConfig } from '../core/stop-gate.mjs';
 
 function makeTempGitRepo({ withCommit = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-core-test-'));
@@ -64,6 +64,7 @@ test('module export surfaces stay minimal and isEffectiveCodeChange filters lock
   assert.deepEqual(Object.keys(stopGateMod).sort(), [
     'createMemoryStateStore',
     'evaluateStopGate',
+    'scaffoldGateConfig',
   ]);
 
   assert.equal(isEffectiveCodeChange('package-lock.json'), false);
@@ -418,17 +419,26 @@ test('evaluateStopGate covers all 7 state-machine paths, turnPhase transitions, 
   const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-nongit-'));
   try {
     // Path 0: missing cwd / bypassReason
-    assert.deepEqual(await evaluateStopGate({ cwd: '' }), { decision: 'allow', reason: 'no-workspace' });
+    assert.deepEqual(await evaluateStopGate({ cwd: '' }), {
+      decision: 'allow',
+      status: 'no-workspace',
+      reason: 'no-workspace',
+    });
     assert.deepEqual(await evaluateStopGate({ cwd: dir, bypassReason: 'agy-fast' }), {
       decision: 'allow',
+      status: 'bypassed',
       bypassed: true,
       bypassReason: 'agy-fast',
     });
 
-    // Path 1 & 2: no-package-json -> no-lint-boundaries-script
-    assert.equal((await evaluateStopGate({ cwd: nonGitDir })).reason, 'no-package-json');
+    // Path 1 & 2: no-package-json -> no-lint-boundaries-script (both normalized to status='unconfigured')
+    const noPkgRes = await evaluateStopGate({ cwd: nonGitDir });
+    assert.equal(noPkgRes.reason, 'no-package-json');
+    assert.equal(noPkgRes.status, 'unconfigured');
     fs.writeFileSync(path.join(nonGitDir, 'package.json'), JSON.stringify({ name: 'x', scripts: {} }), 'utf8');
-    assert.equal((await evaluateStopGate({ cwd: nonGitDir })).reason, 'no-lint-boundaries-script');
+    const noScriptRes = await evaluateStopGate({ cwd: nonGitDir });
+    assert.equal(noScriptRes.reason, 'no-lint-boundaries-script');
+    assert.equal(noScriptRes.status, 'unconfigured');
 
     // Prepare git repo with lint:boundaries script
     fs.writeFileSync(
@@ -898,5 +908,94 @@ test('buildWorkspaceNotice surfaces .scratch/handoff.md when present', () => {
     assert.match(notice, /\.scratch\/handoff\.md（续接摘要）/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('scaffoldGateConfig lives on core/stop-gate seam and detects runner, dryRun, skip, and unconfigured', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-gate-scaffold-'));
+  try {
+    // Unconfigured empty repo
+    const empty = scaffoldGateConfig(dir);
+    assert.equal(empty.status, 'unconfigured');
+
+    // Node repo with pnpm lockfile
+    fs.writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n', 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: 'demo', scripts: { typecheck: 'tsc --noEmit', test: 'node --test' } }),
+      'utf8'
+    );
+
+    const dry = scaffoldGateConfig(dir, { dryRun: true });
+    assert.equal(dry.status, 'would-add');
+    assert.deepEqual(dry.gate, [
+      ['pnpm', 'run', '--silent', 'typecheck'],
+      ['pnpm', 'run', '--silent', 'test'],
+    ]);
+    assert.equal(fs.existsSync(path.join(dir, '.sdd-forge.json')), false);
+
+    const written = scaffoldGateConfig(dir);
+    assert.equal(written.status, 'add');
+    assert.equal(fs.existsSync(path.join(dir, '.sdd-forge.json')), true);
+
+    const skipped = scaffoldGateConfig(dir);
+    assert.equal(skipped.status, 'skip');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('computeReviewScope and evaluateStopGate honor optional precomputed working-tree snapshot', async () => {
+  const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-snap-reuse-'));
+  try {
+    fs.writeFileSync(
+      path.join(nonGitDir, '.sdd-forge.json'),
+      JSON.stringify({ gate: [['node', '-e', 'process.exit(0)']] }),
+      'utf8'
+    );
+
+    const syntheticCleanSnap = {
+      ok: true,
+      headExists: true,
+      entries: [],
+      ignoredFiles: [],
+      hasEffectiveCodeChanges: false,
+      stats: { addedLines: 0, deletedLines: 0 },
+      fileDiffs: [],
+      contentHash: 'precomputed-clean',
+    };
+
+    // computeReviewScope succeeds on a non-git dir when given a precomputed snapshot
+    const scope = await computeReviewScope(nonGitDir, { snapshot: syntheticCleanSnap });
+    assert.equal(scope.error, undefined);
+    assert.equal(scope.fileCount, 0);
+    assert.equal(scope.route, 'single-axis');
+
+    // evaluateStopGate honors precomputed snapshot without re-scanning git
+    let invoked = 0;
+    const gateClean = await evaluateStopGate({
+      cwd: nonGitDir,
+      snapshot: syntheticCleanSnap,
+      commandRunner: async () => {
+        invoked += 1;
+        return { status: 0, stdout: '', stderr: '', error: null };
+      },
+    });
+    assert.equal(gateClean.status, 'no-code-changes');
+    assert.equal(invoked, 0);
+
+    const gateDirty = await evaluateStopGate({
+      cwd: nonGitDir,
+      snapshot: { ...syntheticCleanSnap, hasEffectiveCodeChanges: true, contentHash: 'precomputed-dirty' },
+      commandRunner: async () => {
+        invoked += 1;
+        return { status: 0, stdout: '', stderr: '', error: null };
+      },
+    });
+    assert.equal(gateDirty.status, 'passed');
+    assert.equal(gateDirty.contentHash, 'precomputed-dirty');
+    assert.equal(invoked, 1);
+  } finally {
+    fs.rmSync(nonGitDir, { recursive: true, force: true });
   }
 });
