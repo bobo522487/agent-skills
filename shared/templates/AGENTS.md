@@ -13,18 +13,19 @@
 - 类型检查 / Lint / 架构边界：`REPLACE_ME`
 - 构建 / 再生成产物：`REPLACE_ME`
 
-## 3. 仓库地图与按需文档
+## 3. 仓库地图与配对护栏（禁止 → 改用）
 - `REPLACE_ME/`：核心源码目录
-- `docs/constitution.md`：不可妥协的工程红线（按需读取）
-- `docs/architecture.md`：产品目标、分层边界与模块职责（规划前必读）
-- `docs/coding-standards.md`：工程判断类编码与测试标准（Review 必读）
-- `GLOSSARY.md` / `docs/adr/`：领域术语与不可逆架构决策（懒创建维护）
-
-## 4. 生成文件与配对护栏（禁止 → 改用）
 - 禁止手改生成物或构建产物（`REPLACE_ME`）→ 改源文件后运行上方再生成命令。
 - 禁止直接提交密钥、Token 或本地凭证 → 使用环境变量或本地 `.env`（已忽略）。
 - 禁止未批准执行破坏性命令（删库、强推共享分支、直接发生产）→ 先暂停确认。
 
-## 5. 完成标准（Done Evidence）
+## 4. 完成标准（Done Evidence）
 - 先跑聚焦单测，再跑全量测试与门禁命令，交付时附上实际执行结果与变更文件路径。
 - 若行为或公开契约发生变化，同步新增或更新对应测试。
+
+<!-- sdd-forge:start -->
+## SDD Forge 工程文档与工作流导航
+- 工程红线 / 架构职责 / 编码标准：`docs/constitution.md`、`docs/architecture.md`（规划前必读）、`docs/coding-standards.md`（Review 必读）
+- 领域术语与架构决策：`GLOSSARY.md`、`docs/adr/`（由 `/grill-with-docs` 懒创建维护）
+- 变更包与门禁校验：`sdd-forge change new <name> [--bugfix]` / `status` / `archive <name>`、`sdd-forge check`
+<!-- sdd-forge:end -->
