@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveRepoRoot } from './lib/git-status.mjs';
+import { requireRepoRoot } from './lib/git-status.mjs';
 
 const VALID_CHANGE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 const RESERVED_NAMES = new Set(['archive', 'issues']);
@@ -94,18 +94,61 @@ function parseTaskCheckboxes(tasksFile) {
   };
 }
 
-async function requireGitRoot(cwd) {
-  const top = await resolveRepoRoot(cwd);
-  if (!top.ok) {
-    const detail = top.reason === 'not-a-git-repo' ? '' : `（${top.reason}: ${top.message}）`;
-    throw new Error(`change 需要在 Git 仓库内运行${detail}`);
+function countMdFiles(dir) {
+  try {
+    return fs.readdirSync(dir).filter((name) => {
+      if (!name.endsWith('.md')) return false;
+      try {
+        return fs.statSync(path.join(dir, name)).isFile();
+      } catch {
+        return false;
+      }
+    }).length;
+  } catch {
+    return 0;
   }
-  return top.repoRoot;
+}
+
+export function inspectScratchAssets(ws) {
+  const scratchDir = path.join(ws, '.scratch');
+  let entries;
+  try {
+    if (!fs.statSync(scratchDir).isDirectory()) return { specs: 0, tickets: 0, hasHandoff: false };
+    entries = fs.readdirSync(scratchDir, { withFileTypes: true });
+  } catch {
+    return { specs: 0, tickets: 0, hasHandoff: false };
+  }
+
+  let specs = 0;
+  let tickets = 0;
+  let hasHandoff = false;
+  try {
+    hasHandoff = fs.statSync(path.join(scratchDir, 'handoff.md')).isFile();
+  } catch {
+    // absent is fine
+  }
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name === 'archive') continue;
+    const sub = path.join(scratchDir, entry.name);
+    if (entry.name === 'issues') {
+      tickets += countMdFiles(sub);
+      continue;
+    }
+    try {
+      if (fs.statSync(path.join(sub, 'spec.md')).isFile()) specs += 1;
+    } catch {
+      // absent is fine
+    }
+    tickets += countMdFiles(path.join(sub, 'issues'));
+  }
+
+  return { specs, tickets, hasHandoff };
 }
 
 export async function createChangePacket(cwd, name, { bugfix = false } = {}) {
   assertValidChangeName(name);
-  const repoRoot = await requireGitRoot(cwd);
+  const repoRoot = await requireRepoRoot(cwd, 'change');
   const dir = path.join(repoRoot, '.scratch', name);
   if (fs.existsSync(dir)) {
     throw new Error(`Change packet "${name}" already exists at ${dir}`);
@@ -129,7 +172,7 @@ export async function createChangePacket(cwd, name, { bugfix = false } = {}) {
 }
 
 export async function listChangePackets(cwd) {
-  const repoRoot = await requireGitRoot(cwd);
+  const repoRoot = await requireRepoRoot(cwd, 'change');
   const scratchDir = path.join(repoRoot, '.scratch');
   const changes = [];
 
@@ -165,7 +208,7 @@ export async function listChangePackets(cwd) {
 
 export async function archiveChangePacket(cwd, name, { force = false, now = new Date() } = {}) {
   assertValidChangeName(name);
-  const repoRoot = await requireGitRoot(cwd);
+  const repoRoot = await requireRepoRoot(cwd, 'change');
   const srcDir = path.join(repoRoot, '.scratch', name);
   if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) {
     throw new Error(`Change packet "${name}" not found at ${srcDir}`);

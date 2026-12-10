@@ -51,6 +51,7 @@ test('module export surfaces stay minimal and isEffectiveCodeChange filters lock
   assert.deepEqual(Object.keys(gitStatus).sort(), [
     'isEffectiveCodeChange',
     'readWorkingTreeSnapshot',
+    'requireRepoRoot',
     'resolveRepoRoot',
   ]);
   assert.deepEqual(Object.keys(reviewScopeMod).sort(), [
@@ -996,6 +997,25 @@ test('computeReviewScope and evaluateStopGate honor optional precomputed working
     assert.equal(gateDirty.contentHash, 'precomputed-dirty');
     assert.equal(invoked, 1);
   } finally {
+    fs.rmSync(nonGitDir, { recursive: true, force: true });
+  }
+});
+
+test('requireRepoRoot resolves git root from nested subdir and throws formatted error outside git repo', async () => {
+  const gitDir = makeTempGitRepo({ withCommit: false });
+  const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-req-nongit-'));
+  try {
+    const sub = path.join(gitDir, 'a', 'b');
+    fs.mkdirSync(sub, { recursive: true });
+    const root = await gitStatus.requireRepoRoot(sub, 'change');
+    assert.equal(fs.realpathSync.native(root), fs.realpathSync.native(gitDir));
+
+    await assert.rejects(
+      () => gitStatus.requireRepoRoot(nonGitDir, 'init'),
+      /init 需要在 Git 仓库内运行/
+    );
+  } finally {
+    fs.rmSync(gitDir, { recursive: true, force: true });
     fs.rmSync(nonGitDir, { recursive: true, force: true });
   }
 });
