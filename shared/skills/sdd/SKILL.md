@@ -23,6 +23,7 @@ description: 统一自然语言开发入口（/sdd <需求>）：按改动规模
 3. **复杂 / 高危 / 边界未明需求（`/grill-with-docs` → 单一人工闸门 → `/implement`）**：
    - 触发条件：涉及状态机迁移、并发竞态、高危路径、跨模块契约变更，或业务边界/异常四态尚不明确。
    - 动作：先执行 `/grill-with-docs` 对抗式盘问（只问业务规则与异常四态，技术事实自己查；结论沉淀回 `GLOSSARY.md` / `docs/adr/`），在用户明确确认「开工 / 可以」前**不写实现代码**。
+   - 可选外部记忆：跨会话或中大型改动可用 `sdd-forge change new <name> [--bugfix]` 在 `.scratch/<name>/` 落盘 `spec.md` 与 `tasks.md`，交付后执行 `sdd-forge change archive <name>` 归档并核对回写 L0 文档。
 
 ## 3. 收尾与物理门禁
 

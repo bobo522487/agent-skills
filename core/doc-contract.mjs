@@ -41,7 +41,7 @@ function countScratchAssets(ws) {
   };
 
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || entry.name === 'archive') continue;
     const sub = path.join(scratchDir, entry.name);
     if (entry.name === 'issues') {
       tickets += countMdFiles(sub);

@@ -1,0 +1,200 @@
+// Deterministic L1/L2 Change Packet lifecycle (.scratch/<name>/ -> .scratch/archive/<date>-<name>/):
+// creates minimal feature/bugfix specs & resumable tasks, reports active status, and archives fail-closed.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { resolveRepoRoot } from './lib/git-status.mjs';
+
+const VALID_CHANGE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+const RESERVED_NAMES = new Set(['archive', 'issues']);
+
+const RECONCILE_CHECKLIST = Object.freeze([
+  '检查 GLOSSARY.md：本次是否新增或修订了核心领域术语？',
+  '检查 docs/architecture.md：本次是否改变了模块职责、依赖边界或系统能力？',
+  '检查 docs/adr/：本次是否产生了难以逆转的架构取舍需要记录？',
+]);
+
+function assertValidChangeName(name) {
+  if (typeof name !== 'string' || !VALID_CHANGE_NAME_RE.test(name) || RESERVED_NAMES.has(name)) {
+    throw new Error(
+      `Invalid change name "${String(name)}". Use kebab-case (a-z, 0-9, "-") and avoid reserved names (archive, issues).`
+    );
+  }
+}
+
+function buildFeatureSpec(name) {
+  return (
+    `# Change Spec: ${name}\n\n` +
+    '## 1. 背景与目标（Why & What）\n' +
+    '- 目标：REPLACE_ME\n' +
+    '- 明确非目标（Non-Goals）：REPLACE_ME\n\n' +
+    '## 2. 验收场景（GIVEN / WHEN / THEN）\n' +
+    '- GIVEN REPLACE_ME\n' +
+    '  WHEN REPLACE_ME\n' +
+    '  THEN REPLACE_ME\n\n' +
+    '## 3. 异常四态与边界约束\n' +
+    '- Loading / Empty / Error / Normal 或失败回退策略：REPLACE_ME\n' +
+    '- 涉及高危路径或契约变更：无 / REPLACE_ME\n'
+  );
+}
+
+function buildBugfixSpec(name) {
+  return (
+    `# Bugfix Spec: ${name}\n\n` +
+    '## 1. 当前行为（Actual）\n' +
+    '- 复现条件与现象：REPLACE_ME\n\n' +
+    '## 2. 期望行为（Expected）\n' +
+    '- 修复后应满足的可观测结果：REPLACE_ME\n\n' +
+    '## 3. 不可变行为（Must Not Regress）\n' +
+    '- 必须保持不变的现有契约与边界：REPLACE_ME\n\n' +
+    '## 4. 根因假设与回归验证\n' +
+    '- 根因定位：REPLACE_ME\n' +
+    '- 回归测试命令：REPLACE_ME\n'
+  );
+}
+
+function buildTasksTemplate(name) {
+  return (
+    `# Tasks: ${name}\n\n` +
+    '- [ ] 编写复现或验收测试（Red）\n' +
+    '- [ ] 完成最小实现并跑通局部测试（Green）\n' +
+    '- [ ] 运行全量门禁校验与只读审查（Verify）\n'
+  );
+}
+
+function parseTaskCheckboxes(tasksFile) {
+  if (!fs.existsSync(tasksFile)) {
+    return { total: 0, done: 0, pending: 0, pendingTasks: [] };
+  }
+  const lines = fs.readFileSync(tasksFile, 'utf8').split(/\r?\n/);
+  let done = 0;
+  const pendingTasks = [];
+  for (const line of lines) {
+    const doneMatch = /^\s*-\s*\[[xX]\]\s+(.+)$/.exec(line);
+    if (doneMatch) {
+      done += 1;
+      continue;
+    }
+    const pendingMatch = /^\s*-\s*\[\s\]\s+(.+)$/.exec(line);
+    if (pendingMatch) {
+      pendingTasks.push(pendingMatch[1].trim());
+    }
+  }
+  return {
+    total: done + pendingTasks.length,
+    done,
+    pending: pendingTasks.length,
+    pendingTasks,
+  };
+}
+
+async function requireGitRoot(cwd) {
+  const top = await resolveRepoRoot(cwd);
+  if (!top.ok) {
+    const detail = top.reason === 'not-a-git-repo' ? '' : `（${top.reason}: ${top.message}）`;
+    throw new Error(`change 需要在 Git 仓库内运行${detail}`);
+  }
+  return top.repoRoot;
+}
+
+export async function createChangePacket(cwd, name, { bugfix = false } = {}) {
+  assertValidChangeName(name);
+  const repoRoot = await requireGitRoot(cwd);
+  const dir = path.join(repoRoot, '.scratch', name);
+  if (fs.existsSync(dir)) {
+    throw new Error(`Change packet "${name}" already exists at ${dir}`);
+  }
+
+  const specFile = path.join(dir, 'spec.md');
+  const tasksFile = path.join(dir, 'tasks.md');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(specFile, bugfix ? buildBugfixSpec(name) : buildFeatureSpec(name), 'utf8');
+  fs.writeFileSync(tasksFile, buildTasksTemplate(name), 'utf8');
+
+  return {
+    ok: true,
+    repoRoot,
+    name,
+    kind: bugfix ? 'bugfix' : 'feature',
+    dir,
+    specFile,
+    tasksFile,
+  };
+}
+
+export async function listChangePackets(cwd) {
+  const repoRoot = await requireGitRoot(cwd);
+  const scratchDir = path.join(repoRoot, '.scratch');
+  const changes = [];
+
+  if (fs.existsSync(scratchDir) && fs.statSync(scratchDir).isDirectory()) {
+    const entries = fs.readdirSync(scratchDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || RESERVED_NAMES.has(entry.name)) continue;
+      const dir = path.join(scratchDir, entry.name);
+      const specFile = path.join(dir, 'spec.md');
+      const tasksFile = path.join(dir, 'tasks.md');
+      const hasSpec = fs.existsSync(specFile) && fs.statSync(specFile).isFile();
+      const hasTasks = fs.existsSync(tasksFile) && fs.statSync(tasksFile).isFile();
+      if (!hasSpec && !hasTasks) continue;
+
+      const parsed = parseTaskCheckboxes(tasksFile);
+      changes.push({
+        name: entry.name,
+        dir,
+        hasSpec,
+        hasTasks,
+        tasks: {
+          total: parsed.total,
+          done: parsed.done,
+          pending: parsed.pending,
+        },
+      });
+    }
+    changes.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  return { ok: true, repoRoot, changes };
+}
+
+export async function archiveChangePacket(cwd, name, { force = false, now = new Date() } = {}) {
+  assertValidChangeName(name);
+  const repoRoot = await requireGitRoot(cwd);
+  const srcDir = path.join(repoRoot, '.scratch', name);
+  if (!fs.existsSync(srcDir) || !fs.statSync(srcDir).isDirectory()) {
+    throw new Error(`Change packet "${name}" not found at ${srcDir}`);
+  }
+
+  const tasksFile = path.join(srcDir, 'tasks.md');
+  const parsed = parseTaskCheckboxes(tasksFile);
+  if (!force && parsed.pending > 0) {
+    return {
+      ok: false,
+      repoRoot,
+      name,
+      reason: 'pending-tasks',
+      pendingTasks: parsed.pendingTasks,
+      message: `Change packet "${name}" still has ${parsed.pending} unchecked task(s). Complete them or pass --force.`,
+    };
+  }
+
+  const archiveRoot = path.join(repoRoot, '.scratch', 'archive');
+  fs.mkdirSync(archiveRoot, { recursive: true });
+  const datePrefix = now.toISOString().slice(0, 10);
+  let targetDir = path.join(archiveRoot, `${datePrefix}-${name}`);
+  let suffix = 2;
+  while (fs.existsSync(targetDir)) {
+    targetDir = path.join(archiveRoot, `${datePrefix}-${name}-${suffix}`);
+    suffix += 1;
+  }
+
+  fs.renameSync(srcDir, targetDir);
+  return {
+    ok: true,
+    repoRoot,
+    name,
+    archivedDir: targetDir,
+    forced: Boolean(force && parsed.pending > 0),
+    reconcileChecklist: [...RECONCILE_CHECKLIST],
+  };
+}

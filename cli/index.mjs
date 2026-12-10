@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs as nodeParseArgs } from 'node:util';
+import { archiveChangePacket, createChangePacket, listChangePackets } from '../core/change-packet.mjs';
 import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { isMainModule } from '../core/lib/entrypoint.mjs';
 import { formatCheckReport, runCheck } from './check.mjs';
@@ -21,6 +22,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
+  '  sdd-forge change <new <name> [--bugfix]|status|archive <name> [--force]> [--cwd <dir>]\n' +
   '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate]\n' +
   '  sdd-forge install [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
   '  sdd-forge uninstall [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--dry-run]\n' +
@@ -93,6 +95,55 @@ function requireNonEmptyFlag(values, key) {
 }
 
 const COMMANDS = {
+  change: {
+    allowPositionals: true,
+    options: {
+      ...GLOBAL_OPTIONS,
+      cwd: { type: 'string' },
+      bugfix: { type: 'boolean', default: false },
+      force: { type: 'boolean', default: false },
+    },
+    parse(values, base, positionals = []) {
+      const rawCwd = requireNonEmptyFlag(values, 'cwd');
+      const [subcmd, name, ...extra] = positionals;
+      if (!base.help && !base.version) {
+        if (!subcmd || !['new', 'status', 'archive'].includes(subcmd)) {
+          throw new CliUsageError(
+            `Unknown change subcommand "${subcmd ?? ''}". Supported: new, status, archive`
+          );
+        }
+        if ((subcmd === 'new' || subcmd === 'archive') && !name) {
+          throw new CliUsageError(`Missing change name for "change ${subcmd}"`);
+        }
+        if ((subcmd === 'status' && name) || extra.length > 0) {
+          throw new CliUsageError(`Unexpected extra arguments for "change ${subcmd}"`);
+        }
+        if (values.bugfix && subcmd !== 'new') {
+          throw new CliUsageError('Option "--bugfix" is only supported for "change new"');
+        }
+        if (values.force && subcmd !== 'archive') {
+          throw new CliUsageError('Option "--force" is only supported for "change archive"');
+        }
+      }
+      return {
+        subcmd,
+        name,
+        cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
+        bugfix: Boolean(values.bugfix),
+        force: Boolean(values.force),
+        ...base,
+      };
+    },
+    async run(opts) {
+      if (opts.subcmd === 'new') {
+        return createChangePacket(opts.cwd, opts.name, { bugfix: opts.bugfix });
+      }
+      if (opts.subcmd === 'status') {
+        return listChangePackets(opts.cwd);
+      }
+      return archiveChangePacket(opts.cwd, opts.name, { force: opts.force });
+    },
+  },
   init: {
     options: {
       ...GLOBAL_OPTIONS,
@@ -298,11 +349,12 @@ export function parseCliArgs(argv) {
   }
 
   let values;
+  let positionals;
   try {
-    ({ values } = nodeParseArgs({
+    ({ values, positionals } = nodeParseArgs({
       args: rest,
       strict: true,
-      allowPositionals: false,
+      allowPositionals: Boolean(spec.allowPositionals),
       options: spec.options,
     }));
   } catch (err) {
@@ -318,7 +370,7 @@ export function parseCliArgs(argv) {
   }
 
   const base = { help: Boolean(values.help), version: Boolean(values.version) };
-  return { cmd: rawCmd, opts: spec.parse(values, base) };
+  return { cmd: rawCmd, opts: spec.parse(values, base, positionals) };
 }
 
 async function main() {
@@ -345,6 +397,7 @@ async function main() {
     return;
   }
   process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+  if (cmd === 'change' && output && output.ok === false) process.exitCode = 1;
 }
 
 if (isMainModule(import.meta.url)) {
