@@ -77,7 +77,7 @@ test('scaffoldWorkspace creates, appends, updates, and safely guards AGENTS.md /
 
     const dryAppend = await scaffoldWorkspace(dirExisting, { dryRun: true });
     assert.equal(dryAppend.agentsGuide.status, 'would-append');
-    assert.equal(dryAppend.agentsGuide.file, existingPath);
+    assert.equal(fs.realpathSync.native(dryAppend.agentsGuide.file), fs.realpathSync.native(existingPath));
     assert.equal(fs.readFileSync(existingPath, 'utf8'), '# My Repo Guide\n- Custom rule');
 
     const appended = await scaffoldWorkspace(dirExisting);
@@ -109,7 +109,7 @@ test('scaffoldWorkspace creates, appends, updates, and safely guards AGENTS.md /
     fs.writeFileSync(claudePath, '# Existing Claude Guide\n', 'utf8');
     const claudeRes = await scaffoldWorkspace(dirClaude);
     assert.equal(claudeRes.agentsGuide.status, 'append');
-    assert.equal(claudeRes.agentsGuide.file, claudePath);
+    assert.equal(fs.realpathSync.native(claudeRes.agentsGuide.file), fs.realpathSync.native(claudePath));
     assert.equal(fs.existsSync(path.join(dirClaude, 'AGENTS.md')), false);
     assert.match(fs.readFileSync(claudePath, 'utf8'), /<!-- sdd-forge:start -->/);
 
@@ -118,7 +118,7 @@ test('scaffoldWorkspace creates, appends, updates, and safely guards AGENTS.md /
     fs.writeFileSync(path.join(dirBoth, 'CLAUDE.md'), '# Claude\n', 'utf8');
     const bothRes = await scaffoldWorkspace(dirBoth);
     assert.equal(bothRes.agentsGuide.status, 'append');
-    assert.equal(bothRes.agentsGuide.file, path.join(dirBoth, 'AGENTS.md'));
+    assert.equal(fs.realpathSync.native(bothRes.agentsGuide.file), fs.realpathSync.native(path.join(dirBoth, 'AGENTS.md')));
     assert.equal(fs.readFileSync(path.join(dirBoth, 'CLAUDE.md'), 'utf8'), '# Claude\n');
 
     // 5. Malformed half-marker: fail-safe skip without mutating user file
