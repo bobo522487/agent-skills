@@ -12,7 +12,7 @@
 位于 `adapters/<host>/`（当前一等支持 `antigravity`、`dsh` 与 `gemini`）的薄翻译层。负责把内核输出映射为宿主生命周期协议（Antigravity stdio hooks / DSH Cordis `apply(ctx)`），并承接宿主专属路径、加速层探测与状态存储实现。
 
 ## 静态工程文档契约（Static Engineering Doc Contract）
-通用工作流规则由 `shared/rules/AGENTS.md` 加载；`sdd-forge init` 仅向目标 Git 工作区投射 3 份模板（`docs/constitution.md`、`docs/architecture.md`、`docs/coding-standards.md`，已存在不覆盖）；业务仓的 `GLOSSARY.md` 与 `docs/adr/` 由 `/grill-with-docs` 懒创建维护（实现真源见 `core/doc-contract.mjs`）。
+通用工作流规则由 `shared/rules/AGENTS.md` 加载；`sdd-forge init` 向目标 Git 工作区投射 3 份核心模板（`docs/constitution.md`、`docs/architecture.md`、`docs/coding-standards.md`，已存在不覆盖），并仅在根目录同时缺少 `AGENTS.md` 与 `CLAUDE.md` 时条件生成精简 `AGENTS.md` 骨架（不纳入 `CORE_DOCS`）；业务仓的 `GLOSSARY.md` 与 `docs/adr/` 由 `/grill-with-docs` 懒创建维护（实现真源见 `core/doc-contract.mjs`）。
 
 ## 宿主原语（Host Primitive）
 宿主运行时提供的原生调度、浏览器实测与会话管理原语（如 Antigravity 的 `/browser`、`/rewind`、`/compact`，或 DSH 的 `ctx.subagents` 与 `agent.inject()`），负责调度、真机验证与上下文管理，不拥有仓库业务产物。
