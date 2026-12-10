@@ -191,13 +191,15 @@ function doctorDshHost(env = process.env, opts = {}) {
     }
   }
 
+  const pluginInstalled = installed && patch;
   return {
     host: 'dsh',
-    pluginInstalled: installed && patch,
+    pluginInstalled,
     pluginDir: targetDir,
     profile: resolved.profile,
     profileDir: resolved.profileDir,
     registered: registration.registered,
+    healthy: Boolean(pluginInstalled && registration.registered),
     dependency: registration.dependency,
     bundlePatch: patch,
     ...(fix ? { fixed } : {}),

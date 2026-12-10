@@ -12,6 +12,7 @@ import { claudeAdapter } from '../cli/hosts/claude.mjs';
 import { codexAdapter } from '../cli/hosts/codex.mjs';
 import { cursorAdapter } from '../cli/hosts/cursor.mjs';
 import { geminiAdapter } from '../cli/hosts/gemini.mjs';
+import * as hostRegistryMod from '../cli/hosts/index.mjs';
 import * as skillHostMod from '../cli/hosts/skill-host.mjs';
 import { CliUsageError, detectAvailableHosts, parseCliArgs } from '../cli/index.mjs';
 import { auditUpstreamSkills } from '../cli/upstream-skills.mjs';
@@ -376,4 +377,44 @@ test('skill-host factory powers claude, cursor, and codex adapters with detect, 
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('cli/hosts/index exposes unified host registry seam and all 6 host adapters return uniform doctor().healthy', () => {
+  assert.deepEqual(Object.keys(hostRegistryMod).sort(), [
+    'HOST_ADAPTERS',
+    'HOST_NAMES',
+    'detectAvailableHosts',
+    'resolveHostTargets',
+    'resolveSelectedHosts',
+  ]);
+  assert.deepEqual(hostRegistryMod.HOST_NAMES, [
+    'antigravity',
+    'dsh',
+    'gemini',
+    'claude',
+    'cursor',
+    'codex',
+  ]);
+
+  // Every registered host adapter returns a boolean healthy flag from doctor()
+  const emptyEnv = { PATH: '' };
+  for (const adapter of Object.values(hostRegistryMod.HOST_ADAPTERS)) {
+    const report = adapter.doctor(emptyEnv);
+    assert.equal(report.host, adapter.name);
+    assert.equal(typeof report.healthy, 'boolean', `${adapter.name}.doctor() must return boolean healthy`);
+    assert.equal(report.healthy, false);
+  }
+
+  // CLI doctor report includes aggregate top-level healthy boolean and keeps exit 0
+  const docCli = spawnSync(
+    process.execPath,
+    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'antigravity'],
+    { encoding: 'utf8', env: { PATH: '', HOME: os.tmpdir(), USERPROFILE: os.tmpdir() } }
+  );
+  assert.equal(docCli.status, 0, docCli.stderr);
+  const parsed = JSON.parse(docCli.stdout);
+  assert.equal(typeof parsed.healthy, 'boolean');
+  assert.equal(parsed.hosts.length, 1);
+  assert.equal(typeof parsed.hosts[0].healthy, 'boolean');
+  assert.equal(parsed.healthy, parsed.hosts[0].healthy);
 });
