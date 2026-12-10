@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { TEMPLATE_DOCS } from '../../core/contract.mjs';
 import { atomicReplaceDir, copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
-import { auditUpstreamSkills, installUpstreamSkillsFromGit } from '../upstream-skills.mjs';
+import { auditUpstreamSkills, installUpstreamSkills } from '../upstream-skills.mjs';
 import { hasCommandOnPath } from './env-probe.mjs';
 
 const SKILL_NAME = 'sdd-forge';
@@ -157,12 +157,14 @@ export function createSkillHostAdapter({
     if (dryRun) {
       const upstreamSkills = skipUpstream
         ? []
-        : installUpstreamSkillsFromGit(skillsRoot, {
+        : installUpstreamSkills({
+            transport: 'git',
+            skillsRoot,
             withPlanning,
             withExtras,
             withDeepModules,
             dryRun: true,
-          });
+          }).expected;
       return {
         host: name,
         targetDir,
@@ -182,7 +184,9 @@ export function createSkillHostAdapter({
 
     const installedUpstreamSkills = skipUpstream
       ? []
-      : installUpstreamSkillsFromGit(skillsRoot, {
+      : installUpstreamSkills({
+          transport: 'git',
+          skillsRoot,
           withPlanning,
           withExtras,
           withDeepModules,
@@ -194,7 +198,7 @@ export function createSkillHostAdapter({
           spawn,
           renameSync,
           rmSync,
-        });
+        }).installed;
 
     return {
       host: name,
