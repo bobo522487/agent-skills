@@ -40,32 +40,99 @@ test('scaffoldWorkspace writes 3 templates to git root from nested subdir and is
   }
 });
 
-test('scaffoldWorkspace conditionally scaffolds AGENTS.md only when neither AGENTS.md nor CLAUDE.md exists', async () => {
+test('scaffoldWorkspace creates, appends, updates, and safely guards AGENTS.md / CLAUDE.md managed blocks', async () => {
   const dirFresh = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agents-fresh-'));
+  const dirExisting = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agents-existing-'));
   const dirClaude = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agents-claude-'));
+  const dirBoth = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agents-both-'));
+  const dirBroken = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agents-broken-'));
   try {
-    spawnSync('git', ['init'], { cwd: dirFresh, stdio: 'ignore' });
-    spawnSync('git', ['init'], { cwd: dirClaude, stdio: 'ignore' });
+    for (const d of [dirFresh, dirExisting, dirClaude, dirBoth, dirBroken]) {
+      spawnSync('git', ['init'], { cwd: d, stdio: 'ignore' });
+    }
 
-    const dry = await scaffoldWorkspace(dirFresh, { dryRun: true });
-    assert.equal(dry.agentsGuide.status, 'would-add');
+    // 1. Fresh repo: would-add -> add -> idempotent skip
+    const dryFresh = await scaffoldWorkspace(dirFresh, { dryRun: true });
+    assert.equal(dryFresh.agentsGuide.status, 'would-add');
     assert.equal(fs.existsSync(path.join(dirFresh, 'AGENTS.md')), false);
 
     const added = await scaffoldWorkspace(dirFresh);
     assert.equal(added.agentsGuide.status, 'add');
-    assert.equal(fs.existsSync(path.join(dirFresh, 'AGENTS.md')), true);
-    assert.match(fs.readFileSync(path.join(dirFresh, 'AGENTS.md'), 'utf8'), /REPLACE_ME/);
+    const freshContent = fs.readFileSync(path.join(dirFresh, 'AGENTS.md'), 'utf8');
+    assert.match(freshContent, /REPLACE_ME/);
+    assert.match(freshContent, /<!-- sdd-forge:start -->/);
+    assert.match(freshContent, /<!-- sdd-forge:end -->/);
 
-    const skippedExisting = await scaffoldWorkspace(dirFresh);
-    assert.equal(skippedExisting.agentsGuide.status, 'skip');
+    const skipFresh = await scaffoldWorkspace(dirFresh);
+    assert.equal(skipFresh.agentsGuide.status, 'skip');
 
-    fs.writeFileSync(path.join(dirClaude, 'CLAUDE.md'), '# Existing Claude Guide\n', 'utf8');
-    const skippedClaude = await scaffoldWorkspace(dirClaude);
-    assert.equal(skippedClaude.agentsGuide.status, 'skip');
+    // CRLF line endings (Windows git checkout) remain idempotent
+    fs.writeFileSync(path.join(dirFresh, 'AGENTS.md'), freshContent.replace(/\r?\n/g, '\r\n'), 'utf8');
+    const skipFreshCrlf = await scaffoldWorkspace(dirFresh);
+    assert.equal(skipFreshCrlf.agentsGuide.status, 'skip');
+
+    // 2. Existing AGENTS.md without markers: would-append -> append -> idempotent skip -> in-place update
+    const existingPath = path.join(dirExisting, 'AGENTS.md');
+    fs.writeFileSync(existingPath, '# My Repo Guide\n- Custom rule', 'utf8');
+
+    const dryAppend = await scaffoldWorkspace(dirExisting, { dryRun: true });
+    assert.equal(dryAppend.agentsGuide.status, 'would-append');
+    assert.equal(fs.realpathSync.native(dryAppend.agentsGuide.file), fs.realpathSync.native(existingPath));
+    assert.equal(fs.readFileSync(existingPath, 'utf8'), '# My Repo Guide\n- Custom rule');
+
+    const appended = await scaffoldWorkspace(dirExisting);
+    assert.equal(appended.agentsGuide.status, 'append');
+    const appendedText = fs.readFileSync(existingPath, 'utf8');
+    assert.ok(appendedText.startsWith('# My Repo Guide\n- Custom rule\n\n<!-- sdd-forge:start -->'));
+    assert.equal(appendedText.includes('REPLACE_ME'), false);
+
+    const skipAppended = await scaffoldWorkspace(dirExisting);
+    assert.equal(skipAppended.agentsGuide.status, 'skip');
+
+    // Simulate outdated managed block with user content before & after
+    fs.writeFileSync(
+      existingPath,
+      '# My Repo Guide\n\n<!-- sdd-forge:start -->\nold content\n<!-- sdd-forge:end -->\n\n## Footer\n',
+      'utf8'
+    );
+    const dryUpdate = await scaffoldWorkspace(dirExisting, { dryRun: true });
+    assert.equal(dryUpdate.agentsGuide.status, 'would-update');
+    const updated = await scaffoldWorkspace(dirExisting);
+    assert.equal(updated.agentsGuide.status, 'update');
+    const updatedText = fs.readFileSync(existingPath, 'utf8');
+    assert.ok(updatedText.startsWith('# My Repo Guide\n\n<!-- sdd-forge:start -->'));
+    assert.ok(updatedText.endsWith('<!-- sdd-forge:end -->\n\n## Footer\n'));
+    assert.equal(updatedText.includes('old content'), false);
+
+    // 3. Existing CLAUDE.md only: appends to CLAUDE.md without creating AGENTS.md
+    const claudePath = path.join(dirClaude, 'CLAUDE.md');
+    fs.writeFileSync(claudePath, '# Existing Claude Guide\n', 'utf8');
+    const claudeRes = await scaffoldWorkspace(dirClaude);
+    assert.equal(claudeRes.agentsGuide.status, 'append');
+    assert.equal(fs.realpathSync.native(claudeRes.agentsGuide.file), fs.realpathSync.native(claudePath));
     assert.equal(fs.existsSync(path.join(dirClaude, 'AGENTS.md')), false);
+    assert.match(fs.readFileSync(claudePath, 'utf8'), /<!-- sdd-forge:start -->/);
+
+    // 4. Both AGENTS.md and CLAUDE.md exist: only updates AGENTS.md
+    fs.writeFileSync(path.join(dirBoth, 'AGENTS.md'), '# Agents\n', 'utf8');
+    fs.writeFileSync(path.join(dirBoth, 'CLAUDE.md'), '# Claude\n', 'utf8');
+    const bothRes = await scaffoldWorkspace(dirBoth);
+    assert.equal(bothRes.agentsGuide.status, 'append');
+    assert.equal(fs.realpathSync.native(bothRes.agentsGuide.file), fs.realpathSync.native(path.join(dirBoth, 'AGENTS.md')));
+    assert.equal(fs.readFileSync(path.join(dirBoth, 'CLAUDE.md'), 'utf8'), '# Claude\n');
+
+    // 5. Malformed half-marker: fail-safe skip without mutating user file
+    const brokenPath = path.join(dirBroken, 'AGENTS.md');
+    const brokenOriginal = '# Broken\n<!-- sdd-forge:start -->\nuser text\n';
+    fs.writeFileSync(brokenPath, brokenOriginal, 'utf8');
+    const brokenRes = await scaffoldWorkspace(dirBroken);
+    assert.equal(brokenRes.agentsGuide.status, 'skip');
+    assert.equal(brokenRes.agentsGuide.reason, 'malformed-markers');
+    assert.equal(fs.readFileSync(brokenPath, 'utf8'), brokenOriginal);
   } finally {
-    fs.rmSync(dirFresh, { recursive: true, force: true });
-    fs.rmSync(dirClaude, { recursive: true, force: true });
+    for (const d of [dirFresh, dirExisting, dirClaude, dirBoth, dirBroken]) {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
   }
 });
 

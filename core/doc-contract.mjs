@@ -193,18 +193,83 @@ function scaffoldGateConfig(repoRoot, { dryRun = false } = {}) {
 }
 
 const AGENTS_GUIDE_COMPAT_NAMES = ['AGENTS.md', 'agents.md', 'Agents.md', 'CLAUDE.md', 'Claude.md', 'claude.md'];
+const AGENTS_MANAGED_START = '<!-- sdd-forge:start -->';
+const AGENTS_MANAGED_END = '<!-- sdd-forge:end -->';
+const AGENTS_MANAGED_BLOCK = [
+  AGENTS_MANAGED_START,
+  '## SDD Forge 工程文档与工作流导航',
+  '- 工程红线 / 架构职责 / 编码标准：`docs/constitution.md`、`docs/architecture.md`（规划前必读）、`docs/coding-standards.md`（Review 必读）',
+  '- 领域术语与架构决策：`GLOSSARY.md`、`docs/adr/`（由 `/grill-with-docs` 懒创建维护）',
+  '- 变更包与门禁校验：`sdd-forge change new <name> [--bugfix]` / `status` / `archive <name>`、`sdd-forge check`',
+  AGENTS_MANAGED_END,
+].join('\n');
+
+function findExistingAgentsGuide(repoRoot) {
+  for (const name of AGENTS_GUIDE_COMPAT_NAMES) {
+    const candidate = path.join(repoRoot, name);
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      // absent is fine
+    }
+  }
+  return null;
+}
 
 function scaffoldAgentsGuide(repoRoot, templatesDir, { dryRun = false } = {}) {
-  const dest = path.join(repoRoot, 'AGENTS.md');
-  const src = path.join(templatesDir, 'AGENTS.md');
-  const hasExisting = AGENTS_GUIDE_COMPAT_NAMES.some((name) => fs.existsSync(path.join(repoRoot, name)));
-  if (hasExisting || !fs.existsSync(src)) {
-    return { file: dest, status: 'skip' };
+  const existingPath = findExistingAgentsGuide(repoRoot);
+  if (!existingPath) {
+    const dest = path.join(repoRoot, 'AGENTS.md');
+    const src = path.join(templatesDir, 'AGENTS.md');
+    if (!fs.existsSync(src)) {
+      return { file: dest, status: 'skip' };
+    }
+    if (!dryRun) {
+      fs.copyFileSync(src, dest);
+    }
+    return { file: dest, status: dryRun ? 'would-add' : 'add' };
   }
+
+  const raw = fs.readFileSync(existingPath, 'utf8');
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const renderedBlock = AGENTS_MANAGED_BLOCK.replaceAll('\n', eol);
+  const startIdx = raw.indexOf(AGENTS_MANAGED_START);
+  const endIdx = raw.indexOf(AGENTS_MANAGED_END);
+  const hasStart = startIdx !== -1;
+  const hasEnd = endIdx !== -1;
+
+  if (!hasStart && !hasEnd) {
+    const trimmed = raw.replace(/[\r\n]+$/, '');
+    const next = trimmed ? `${trimmed}${eol}${eol}${renderedBlock}${eol}` : `${renderedBlock}${eol}`;
+    if (!dryRun) {
+      fs.writeFileSync(existingPath, next, 'utf8');
+    }
+    return { file: existingPath, status: dryRun ? 'would-append' : 'append' };
+  }
+
+  if (
+    !hasStart ||
+    !hasEnd ||
+    endIdx < startIdx ||
+    raw.lastIndexOf(AGENTS_MANAGED_START) !== startIdx ||
+    raw.lastIndexOf(AGENTS_MANAGED_END) !== endIdx
+  ) {
+    return { file: existingPath, status: 'skip', reason: 'malformed-markers' };
+  }
+
+  const currentBlock = raw.slice(startIdx, endIdx + AGENTS_MANAGED_END.length);
+  if (currentBlock.replace(/\r\n/g, '\n') === AGENTS_MANAGED_BLOCK) {
+    return { file: existingPath, status: 'skip' };
+  }
+
+  const next =
+    raw.slice(0, startIdx) +
+    renderedBlock +
+    raw.slice(endIdx + AGENTS_MANAGED_END.length);
   if (!dryRun) {
-    fs.copyFileSync(src, dest);
+    fs.writeFileSync(existingPath, next, 'utf8');
   }
-  return { file: dest, status: dryRun ? 'would-add' : 'add' };
+  return { file: existingPath, status: dryRun ? 'would-update' : 'update' };
 }
 
 export async function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
