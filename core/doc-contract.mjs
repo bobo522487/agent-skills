@@ -192,6 +192,21 @@ function scaffoldGateConfig(repoRoot, { dryRun = false } = {}) {
   return { file: configPath, status: dryRun ? 'would-add' : 'add', gate };
 }
 
+const AGENTS_GUIDE_COMPAT_NAMES = ['AGENTS.md', 'agents.md', 'Agents.md', 'CLAUDE.md', 'Claude.md', 'claude.md'];
+
+function scaffoldAgentsGuide(repoRoot, templatesDir, { dryRun = false } = {}) {
+  const dest = path.join(repoRoot, 'AGENTS.md');
+  const src = path.join(templatesDir, 'AGENTS.md');
+  const hasExisting = AGENTS_GUIDE_COMPAT_NAMES.some((name) => fs.existsSync(path.join(repoRoot, name)));
+  if (hasExisting || !fs.existsSync(src)) {
+    return { file: dest, status: 'skip' };
+  }
+  if (!dryRun) {
+    fs.copyFileSync(src, dest);
+  }
+  return { file: dest, status: dryRun ? 'would-add' : 'add' };
+}
+
 export async function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
   const top = await resolveRepoRoot(cwd);
   if (!top.ok) {
@@ -216,5 +231,6 @@ export async function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
   }
 
   const gateConfig = scaffoldGateConfig(repoRoot, { dryRun });
-  return { repoRoot, actions, gateConfig, bootstrapPrompt: BOOTSTRAP_PROMPT };
+  const agentsGuide = scaffoldAgentsGuide(repoRoot, templatesDir, { dryRun });
+  return { repoRoot, actions, gateConfig, agentsGuide, bootstrapPrompt: BOOTSTRAP_PROMPT };
 }

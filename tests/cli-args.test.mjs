@@ -40,6 +40,35 @@ test('scaffoldWorkspace writes 3 templates to git root from nested subdir and is
   }
 });
 
+test('scaffoldWorkspace conditionally scaffolds AGENTS.md only when neither AGENTS.md nor CLAUDE.md exists', async () => {
+  const dirFresh = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agents-fresh-'));
+  const dirClaude = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agents-claude-'));
+  try {
+    spawnSync('git', ['init'], { cwd: dirFresh, stdio: 'ignore' });
+    spawnSync('git', ['init'], { cwd: dirClaude, stdio: 'ignore' });
+
+    const dry = await scaffoldWorkspace(dirFresh, { dryRun: true });
+    assert.equal(dry.agentsGuide.status, 'would-add');
+    assert.equal(fs.existsSync(path.join(dirFresh, 'AGENTS.md')), false);
+
+    const added = await scaffoldWorkspace(dirFresh);
+    assert.equal(added.agentsGuide.status, 'add');
+    assert.equal(fs.existsSync(path.join(dirFresh, 'AGENTS.md')), true);
+    assert.match(fs.readFileSync(path.join(dirFresh, 'AGENTS.md'), 'utf8'), /REPLACE_ME/);
+
+    const skippedExisting = await scaffoldWorkspace(dirFresh);
+    assert.equal(skippedExisting.agentsGuide.status, 'skip');
+
+    fs.writeFileSync(path.join(dirClaude, 'CLAUDE.md'), '# Existing Claude Guide\n', 'utf8');
+    const skippedClaude = await scaffoldWorkspace(dirClaude);
+    assert.equal(skippedClaude.agentsGuide.status, 'skip');
+    assert.equal(fs.existsSync(path.join(dirClaude, 'AGENTS.md')), false);
+  } finally {
+    fs.rmSync(dirFresh, { recursive: true, force: true });
+    fs.rmSync(dirClaude, { recursive: true, force: true });
+  }
+});
+
 test('host adapters expose uniform install/doctor interface and detect unpatched or missing skills', () => {
   assert.deepEqual(Object.keys(antigravityHostMod), ['antigravityAdapter']);
   assert.deepEqual(Object.keys(dshHostMod), ['dshAdapter']);
