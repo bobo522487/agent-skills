@@ -17,15 +17,21 @@ function makeTempGitRepo(prefix = 'sdd-change-') {
   return dir;
 }
 
-test('core/change-packet exposes minimal 3-export seam and validates change names', async () => {
+test('core/change-packet exposes minimal 4-export seam, inspects .scratch assets, and validates change names', async () => {
   assert.deepEqual(Object.keys(changePacketMod).sort(), [
     'archiveChangePacket',
     'createChangePacket',
+    'inspectScratchAssets',
     'listChangePackets',
   ]);
 
   const dir = makeTempGitRepo();
   try {
+    assert.deepEqual(changePacketMod.inspectScratchAssets(dir), {
+      specs: 0,
+      tickets: 0,
+      hasHandoff: false,
+    });
     for (const badName of ['', '../escape', 'a/b', 'archive', 'issues', 'Upper_Case', '-leading']) {
       await assert.rejects(
         () => changePacketMod.createChangePacket(dir, badName),

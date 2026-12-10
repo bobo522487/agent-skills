@@ -323,6 +323,15 @@ export async function resolveRepoRoot(cwd, { timeoutMs = 5000 } = {}) {
   return { ok: true, repoRoot };
 }
 
+export async function requireRepoRoot(cwd, commandLabel = 'sdd-forge', opts = {}) {
+  const top = await resolveRepoRoot(cwd, opts);
+  if (!top.ok) {
+    const detail = top.reason === 'not-a-git-repo' ? '' : `（${top.reason}: ${top.message}）`;
+    throw new Error(`${commandLabel} 需要在 Git 仓库内运行${detail}`);
+  }
+  return top.repoRoot;
+}
+
 export async function readWorkingTreeSnapshot(
   cwd,
   { includeStats = false, includeDiff = false, includeFingerprint = false, timeoutMs = 5000 } = {}

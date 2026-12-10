@@ -12,6 +12,7 @@ import { hasCommandOnPath } from './env-probe.mjs';
 
 const SKILL_NAME = 'sdd-forge';
 const CORE_SCRIPT_FILES = Object.freeze([
+  'change-packet.mjs',
   'contract.mjs',
   'doc-contract.mjs',
   'review-scope.mjs',

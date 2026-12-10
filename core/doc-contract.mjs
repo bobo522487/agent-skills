@@ -3,61 +3,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { inspectScratchAssets } from './change-packet.mjs';
 import { CORE_DOCS, TEMPLATE_DOCS } from './contract.mjs';
+import { requireRepoRoot } from './lib/git-status.mjs';
 import { scaffoldGateConfig } from './stop-gate.mjs';
-import { resolveRepoRoot } from './lib/git-status.mjs';
-
-function countScratchAssets(ws) {
-  const scratchDir = path.join(ws, '.scratch');
-  let entries;
-  try {
-    if (!fs.statSync(scratchDir).isDirectory()) return { specs: 0, tickets: 0, hasHandoff: false };
-    entries = fs.readdirSync(scratchDir, { withFileTypes: true });
-  } catch {
-    return { specs: 0, tickets: 0, hasHandoff: false };
-  }
-
-  let specs = 0;
-  let tickets = 0;
-  let hasHandoff = false;
-  try {
-    hasHandoff = fs.statSync(path.join(scratchDir, 'handoff.md')).isFile();
-  } catch {
-    // absent is fine
-  }
-
-  const countMdFiles = (dir) => {
-    try {
-      return fs.readdirSync(dir).filter((name) => {
-        if (!name.endsWith('.md')) return false;
-        try {
-          return fs.statSync(path.join(dir, name)).isFile();
-        } catch {
-          return false;
-        }
-      }).length;
-    } catch {
-      return 0;
-    }
-  };
-
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name === 'archive') continue;
-    const sub = path.join(scratchDir, entry.name);
-    if (entry.name === 'issues') {
-      tickets += countMdFiles(sub);
-      continue;
-    }
-    try {
-      if (fs.statSync(path.join(sub, 'spec.md')).isFile()) specs += 1;
-    } catch {
-      // absent is fine
-    }
-    tickets += countMdFiles(path.join(sub, 'issues'));
-  }
-
-  return { specs, tickets, hasHandoff };
-}
 
 function inspectWorkspace(ws) {
   if (!ws) return { docs: [], scratchSpecs: 0, scratchTickets: 0, summaryItems: [] };
@@ -71,7 +20,7 @@ function inspectWorkspace(ws) {
     }
   }
 
-  const { specs, tickets, hasHandoff } = countScratchAssets(ws);
+  const { specs, tickets, hasHandoff } = inspectScratchAssets(ws);
   const summaryItems = [...docs];
   if (hasHandoff) summaryItems.push('.scratch/handoff.md（续接摘要）');
   if (specs > 0) summaryItems.push(`.scratch/*/spec.md（${specs} 份）`);
@@ -180,12 +129,7 @@ function scaffoldAgentsGuide(repoRoot, templatesDir, { dryRun = false } = {}) {
 }
 
 export async function scaffoldDocs(cwd, templatesDir, { dryRun = false } = {}) {
-  const top = await resolveRepoRoot(cwd);
-  if (!top.ok) {
-    const detail = top.reason === 'not-a-git-repo' ? '' : `（${top.reason}: ${top.message}）`;
-    throw new Error(`init 需要在 Git 仓库内运行${detail}`);
-  }
-  const { repoRoot } = top;
+  const repoRoot = await requireRepoRoot(cwd, 'init');
   const actions = [];
 
   for (const name of TEMPLATE_DOCS) {
