@@ -9,24 +9,27 @@ import { archiveChangePacket, createChangePacket, listChangePackets } from '../c
 import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { isMainModule } from '../core/lib/entrypoint.mjs';
 import { formatCheckReport, runCheck } from './check.mjs';
-import { antigravityAdapter } from './hosts/antigravity.mjs';
-import { claudeAdapter } from './hosts/claude.mjs';
-import { codexAdapter } from './hosts/codex.mjs';
-import { cursorAdapter } from './hosts/cursor.mjs';
-import { dshAdapter } from './hosts/dsh.mjs';
-import { geminiAdapter } from './hosts/gemini.mjs';
+import {
+  HOST_ADAPTERS,
+  HOST_NAMES,
+  detectAvailableHosts,
+  resolveHostTargets,
+  resolveSelectedHosts as resolveRegistryHosts,
+} from './hosts/index.mjs';
 import { checkForUpdate } from './update-check.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const HOST_UNION = [...HOST_NAMES, 'all'].join('|');
 
 const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
   '  sdd-forge change <new <name> [--bugfix]|status|archive <name> [--force]> [--cwd <dir>]\n' +
   '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate]\n' +
-  '  sdd-forge install [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n' +
-  '  sdd-forge uninstall [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--dry-run]\n' +
-  '  sdd-forge doctor [--host antigravity|dsh|gemini|claude|cursor|codex|all] [--profile <name>] [--fix] [--check-update]\n' +
+  `  sdd-forge install [--host ${HOST_UNION}] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n` +
+  `  sdd-forge uninstall [--host ${HOST_UNION}] [--profile <name>] [--dry-run]\n` +
+  `  sdd-forge doctor [--host ${HOST_UNION}] [--profile <name>] [--fix] [--check-update]\n` +
   '  sdd-forge --version | --help\n';
 
 const GLOBAL_OPTIONS = {
@@ -42,34 +45,12 @@ export class CliUsageError extends Error {
   }
 }
 
-export const HOST_ADAPTERS = {
-  antigravity: antigravityAdapter,
-  dsh: dshAdapter,
-  gemini: geminiAdapter,
-  claude: claudeAdapter,
-  cursor: cursorAdapter,
-  codex: codexAdapter,
-};
+export { HOST_ADAPTERS, detectAvailableHosts };
+
+const makeUsageError = (msg) => new CliUsageError(msg);
 
 export function resolveSelectedHosts(hostArg) {
-  if (hostArg === 'all') return Object.values(HOST_ADAPTERS);
-  const adapter = HOST_ADAPTERS[hostArg];
-  if (!adapter) {
-    const supported = [...Object.keys(HOST_ADAPTERS), 'all'].join(', ');
-    throw new CliUsageError(`Unsupported host "${hostArg}". Supported: ${supported}`);
-  }
-  return [adapter];
-}
-
-export function detectAvailableHosts(env = process.env, opts = {}) {
-  const detected = [];
-  for (const adapter of Object.values(HOST_ADAPTERS)) {
-    const probe = adapter.detect(env, opts);
-    if (probe?.detected) {
-      detected.push({ adapter, probe });
-    }
-  }
-  return detected;
+  return resolveRegistryHosts(hostArg, makeUsageError);
 }
 
 export async function scaffoldWorkspace(cwd = process.cwd(), opts = {}) {
@@ -238,21 +219,13 @@ const COMMANDS = {
       };
     },
     async run(opts) {
-      let adapters;
-      let detectedHosts;
-      if (opts.host) {
-        adapters = resolveSelectedHosts(opts.host);
-      } else {
-        const detected = detectAvailableHosts(process.env, opts);
-        if (detected.length === 0) {
-          const supported = [...Object.keys(HOST_ADAPTERS), 'all'].join('|');
-          throw new CliUsageError(
-            `No supported host auto-detected on this machine. Specify one explicitly with --host ${supported}`
-          );
-        }
-        adapters = detected.map((item) => item.adapter);
-        detectedHosts = adapters.map((adapter) => adapter.name);
-      }
+      const { adapters, detectedHosts } = resolveHostTargets({
+        host: opts.host,
+        env: process.env,
+        opts,
+        requireDetected: true,
+        createError: makeUsageError,
+      });
       const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
       if (opts.init) {
         results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
@@ -276,17 +249,15 @@ const COMMANDS = {
       return { host, profile, dryRun: Boolean(values['dry-run']), ...base };
     },
     async run(opts) {
-      let adapters;
-      let detectedHosts;
-      if (opts.host) {
-        adapters = resolveSelectedHosts(opts.host);
-      } else {
-        const detected = detectAvailableHosts(process.env, opts);
-        adapters = detected.map((item) => item.adapter);
-        detectedHosts = adapters.map((adapter) => adapter.name);
-        if (adapters.length === 0) {
-          return { ok: true, detectedHosts: [], results: [] };
-        }
+      const { adapters, detectedHosts } = resolveHostTargets({
+        host: opts.host,
+        env: process.env,
+        opts,
+        requireDetected: false,
+        createError: makeUsageError,
+      });
+      if (adapters.length === 0) {
+        return { ok: true, detectedHosts: [], results: [] };
       }
       const results = adapters.map((adapter) => adapter.uninstall(opts));
       return { ok: true, ...(detectedHosts ? { detectedHosts } : {}), results };
@@ -319,7 +290,7 @@ const COMMANDS = {
       const hosts = adapters.map((adapter) =>
         adapter.doctor(process.env, { ...opts, repoRoot: REPO_ROOT })
       );
-      const report = { repoRoot: REPO_ROOT, hosts };
+      const report = { repoRoot: REPO_ROOT, healthy: hosts.every((h) => Boolean(h.healthy)), hosts };
       if (opts.checkUpdate) {
         report.update = await checkForUpdate({
           currentVersion: readPackageVersion(),

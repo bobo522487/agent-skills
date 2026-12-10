@@ -247,11 +247,13 @@ function doctorAntigravityHost(env = process.env, opts = {}) {
   );
   const audit = auditUpstreamSkills({ env, fix });
 
+  const pluginInstalled = Boolean(pluginDir);
   return {
     host: 'antigravity',
-    pluginInstalled: Boolean(pluginDir),
+    pluginInstalled,
     pluginDir: pluginDir || null,
     autoInvokeHealthy: audit.healthy,
+    healthy: pluginInstalled && audit.healthy,
     skillIssues: audit.issues,
     ...(fix ? { fixed: audit.fixed || [] } : {}),
   };
