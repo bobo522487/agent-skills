@@ -139,3 +139,17 @@ test('repo dogfoods its own .sdd-forge.json gate via scripts/verify-repo.mjs and
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.scripts?.verify, 'node ./cli/index.mjs check --ci');
 });
+
+test('all shared/templates Markdown files stay concise (<=60 lines) and avoid angle-bracket placeholders', () => {
+  const templatesDir = path.join(REPO_ROOT, 'shared', 'templates');
+  for (const name of fs.readdirSync(templatesDir).filter((f) => f.endsWith('.md'))) {
+    const content = fs.readFileSync(path.join(templatesDir, name), 'utf8');
+    const lines = content.split(/\r?\n/).length;
+    assert.ok(lines <= 60, `shared/templates/${name} has ${lines} lines (budget: <=60)`);
+    assert.equal(
+      /<(?:如|例如|前端|职责|明确|一句话)/.test(content),
+      false,
+      `shared/templates/${name} should use uniform REPLACE_ME placeholders instead of <...> placeholders`
+    );
+  }
+});

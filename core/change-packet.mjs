@@ -25,40 +25,46 @@ function assertValidChangeName(name) {
 function buildFeatureSpec(name) {
   return (
     `# Change Spec: ${name}\n\n` +
-    '## 1. 背景与目标（Why & What）\n' +
+    '## 1. 背景、目标与范围（Why & Scope）\n' +
     '- 目标：REPLACE_ME\n' +
-    '- 明确非目标（Non-Goals）：REPLACE_ME\n\n' +
-    '## 2. 验收场景（GIVEN / WHEN / THEN）\n' +
-    '- GIVEN REPLACE_ME\n' +
-    '  WHEN REPLACE_ME\n' +
-    '  THEN REPLACE_ME\n\n' +
-    '## 3. 异常四态与边界约束\n' +
-    '- Loading / Empty / Error / Normal 或失败回退策略：REPLACE_ME\n' +
-    '- 涉及高危路径或契约变更：无 / REPLACE_ME\n'
+    '- 范围内（In-Scope）：REPLACE_ME\n' +
+    '- 明确非目标（Out-of-Scope）：REPLACE_ME\n\n' +
+    '## 2. 可追踪需求与验收场景（FR + GIVEN / WHEN / THEN）\n' +
+    '- **FR-001**：REPLACE_ME\n' +
+    '  - GIVEN REPLACE_ME\n' +
+    '  - WHEN REPLACE_ME\n' +
+    '  - THEN REPLACE_ME\n\n' +
+    '## 3. 异常四态、高危路径与验证命令\n' +
+    '- 异常四态（Loading / Empty / Error / Normal 或失败降级）：REPLACE_ME\n' +
+    '- 高危路径或契约影响：无 / REPLACE_ME\n' +
+    '- 验收验证命令：`REPLACE_ME`\n'
   );
 }
 
 function buildBugfixSpec(name) {
   return (
     `# Bugfix Spec: ${name}\n\n` +
-    '## 1. 当前行为（Actual）\n' +
-    '- 复现条件与现象：REPLACE_ME\n\n' +
+    '## 1. 当前行为与最小复现（Actual & Repro）\n' +
+    '- 现象与触发条件：REPLACE_ME\n' +
+    '- 最小复现命令：`REPLACE_ME`\n\n' +
     '## 2. 期望行为（Expected）\n' +
     '- 修复后应满足的可观测结果：REPLACE_ME\n\n' +
     '## 3. 不可变行为（Must Not Regress）\n' +
     '- 必须保持不变的现有契约与边界：REPLACE_ME\n\n' +
     '## 4. 根因假设与回归验证\n' +
     '- 根因定位：REPLACE_ME\n' +
-    '- 回归测试命令：REPLACE_ME\n'
+    '- 回归测试命令：`REPLACE_ME`\n'
   );
 }
 
 function buildTasksTemplate(name) {
   return (
     `# Tasks: ${name}\n\n` +
-    '- [ ] 编写复现或验收测试（Red）\n' +
-    '- [ ] 完成最小实现并跑通局部测试（Green）\n' +
-    '- [ ] 运行全量门禁校验与只读审查（Verify）\n'
+    '> 标记说明：可并行任务可加 `[P]`，需求追踪可标注 `[FR-001]`。\n\n' +
+    '- [ ] [FR-001] 编写复现或验收测试（Red）\n' +
+    '- [ ] [FR-001] 完成最小实现并跑通聚焦测试（Green）\n' +
+    '- [ ] 运行全量门禁校验与只读审查（Verify）\n' +
+    '- [ ] 核对并同步 L0 文档（GLOSSARY.md / docs/architecture.md / docs/adr/）\n'
   );
 }
 
