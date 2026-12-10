@@ -66,4 +66,7 @@
 代码、脚本或配置已变而描述它的文档未同步，或同一规则在多份文档里出现互斥口径。裁决原则是代码即真相：以 `core/`、`cli/`、`adapters/` 下的代码与 manifest 为准，文档向代码对齐；ADR 属历史记录，不改写已 Accepted 的正文，只在状态行或「后续修订」段追加取代指针。反模式：每错补一条规则（应改为档案化）、重复同一句强调（制造漂移）、愿望式规则（应下沉为门禁或钩子）。
 
 ## 常驻规则预算（Resident Rule Budget）
-每轮必然进入上下文的规则与术语受硬上限约束：`shared/rules/AGENTS.md` ≤ 50 行 / ≤ 8 KiB，`GLOSSARY.md` ≤ 80 行 / ≤ 8 KiB，常驻规则条数 ≤ 40。依据：Codex `AGENTS.md` 合并默认上限 32 KiB 且官方要求 keep it small；Claude Code 单文件目标 < 200 行；DSH 每链 65,536 字节且宽泛文件先被省略；arXiv:2607.19257 的受控实验显示 N=80 条同时生效规则时所有模型、格式、位置的完美遵循率归零，40 为其半程护栏，且 markdown 无可靠格式优势、格式本身带来 +22%~37% token 开销。新增常驻规则必须同时给出事故锚点或验证路径，并说明删掉哪一条。
+每轮必然进入上下文的规则与术语受硬上限约束：`shared/rules/AGENTS.md` ≤ 50 行 / ≤ 8 KiB，`GLOSSARY.md` ≤ 80 行 / ≤ 8 KiB，常驻规则条数 ≤ 40。依据详见 `docs/adr/0006-rule-layering-and-single-source.md`（40 为 80 条崩溃线的半程护栏）。新增常驻规则必须同时给出事故锚点或验证路径，并说明删掉哪一条。
+
+## 变更包（Change Packet）
+位于 `.scratch/<name>/` 的轻量 L1 变更载体（`spec.md` + `tasks.md`，支持 Feature 与 `--bugfix` 两种骨架），用于在跨会话或 `/clear` 后保持验收边界与任务进度不丢失；交付后通过 `sdd-forge change archive <name>` 校验未完成项、归档至 `.scratch/archive/` 并提示回写 L0 文档（实现真源见 `core/change-packet.mjs`）。

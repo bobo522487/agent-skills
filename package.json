@@ -15,6 +15,7 @@
     "./core/git-status": "./core/lib/git-status.mjs",
     "./core/frontmatter": "./core/lib/frontmatter.mjs",
     "./core/doc-contract": "./core/doc-contract.mjs",
+    "./core/change-packet": "./core/change-packet.mjs",
     "./core/review-scope": "./core/review-scope.mjs",
     "./core/stop-gate": "./core/stop-gate.mjs",
     "./adapters/dsh": "./adapters/dsh/index.mjs",
