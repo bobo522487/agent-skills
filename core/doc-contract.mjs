@@ -231,6 +231,8 @@ function scaffoldAgentsGuide(repoRoot, templatesDir, { dryRun = false } = {}) {
   }
 
   const raw = fs.readFileSync(existingPath, 'utf8');
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const renderedBlock = AGENTS_MANAGED_BLOCK.replaceAll('\n', eol);
   const startIdx = raw.indexOf(AGENTS_MANAGED_START);
   const endIdx = raw.indexOf(AGENTS_MANAGED_END);
   const hasStart = startIdx !== -1;
@@ -238,7 +240,7 @@ function scaffoldAgentsGuide(repoRoot, templatesDir, { dryRun = false } = {}) {
 
   if (!hasStart && !hasEnd) {
     const trimmed = raw.replace(/[\r\n]+$/, '');
-    const next = trimmed ? `${trimmed}\n\n${AGENTS_MANAGED_BLOCK}\n` : `${AGENTS_MANAGED_BLOCK}\n`;
+    const next = trimmed ? `${trimmed}${eol}${eol}${renderedBlock}${eol}` : `${renderedBlock}${eol}`;
     if (!dryRun) {
       fs.writeFileSync(existingPath, next, 'utf8');
     }
@@ -256,13 +258,13 @@ function scaffoldAgentsGuide(repoRoot, templatesDir, { dryRun = false } = {}) {
   }
 
   const currentBlock = raw.slice(startIdx, endIdx + AGENTS_MANAGED_END.length);
-  if (currentBlock === AGENTS_MANAGED_BLOCK) {
+  if (currentBlock.replace(/\r\n/g, '\n') === AGENTS_MANAGED_BLOCK) {
     return { file: existingPath, status: 'skip' };
   }
 
   const next =
     raw.slice(0, startIdx) +
-    AGENTS_MANAGED_BLOCK +
+    renderedBlock +
     raw.slice(endIdx + AGENTS_MANAGED_END.length);
   if (!dryRun) {
     fs.writeFileSync(existingPath, next, 'utf8');

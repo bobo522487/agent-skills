@@ -66,6 +66,11 @@ test('scaffoldWorkspace creates, appends, updates, and safely guards AGENTS.md /
     const skipFresh = await scaffoldWorkspace(dirFresh);
     assert.equal(skipFresh.agentsGuide.status, 'skip');
 
+    // CRLF line endings (Windows git checkout) remain idempotent
+    fs.writeFileSync(path.join(dirFresh, 'AGENTS.md'), freshContent.replace(/\r?\n/g, '\r\n'), 'utf8');
+    const skipFreshCrlf = await scaffoldWorkspace(dirFresh);
+    assert.equal(skipFreshCrlf.agentsGuide.status, 'skip');
+
     // 2. Existing AGENTS.md without markers: would-append -> append -> idempotent skip -> in-place update
     const existingPath = path.join(dirExisting, 'AGENTS.md');
     fs.writeFileSync(existingPath, '# My Repo Guide\n- Custom rule', 'utf8');
