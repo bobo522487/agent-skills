@@ -10,6 +10,13 @@ import { hasCommandOnPath } from './env-probe.mjs';
 
 const INSTALL_TIMEOUT_MS = 120_000;
 
+function resolveAntigravitySkillsRoot(env = process.env) {
+  if (env?.GEMINI_HOME) {
+    return path.join(env.GEMINI_HOME, 'config', 'skills');
+  }
+  return path.join(resolveHostHome(env) || os.homedir(), '.gemini', 'config', 'skills');
+}
+
 function getAntigravityPluginCandidates(pluginName = 'sdd-forge', env = process.env) {
   const home = resolveHostHome(env);
   return [
@@ -131,7 +138,9 @@ function installAntigravityHost(
     }
 
     installUpstreamSkills({
+      transport: 'npx',
       targetAgent: 'antigravity',
+      skillsRoot: resolveAntigravitySkillsRoot(env),
       withPlanning,
       withExtras,
       withDeepModules,

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { geminiAdapter } from '../cli/hosts/gemini.mjs';
-import { installUpstreamSkillsFromGit } from '../cli/upstream-skills.mjs';
+import { installUpstreamSkills } from '../cli/upstream-skills.mjs';
 import { AUTO_INVOKE_SKILLS, CORE_SKILLS, EXTRA_SKILLS, PLANNING_SKILLS } from '../core/contract.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
@@ -113,7 +113,7 @@ test('geminiAdapter installs sdd-forge + minimal CORE_SKILLS atomically, support
       fs.mkdirSync(onlyOne, { recursive: true });
       fs.writeFileSync(path.join(onlyOne, 'SKILL.md'), '---\nname: x\n---\n', 'utf8');
       assert.throws(
-        () => installUpstreamSkillsFromGit(partialRoot, { upstreamSourceDir: partialUpstream }),
+        () => installUpstreamSkills({ transport: 'git', skillsRoot: partialRoot, upstreamSourceDir: partialUpstream }),
         /Upstream skill\(s\) not found/
       );
       assert.deepEqual(fs.readdirSync(partialRoot), []);

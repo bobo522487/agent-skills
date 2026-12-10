@@ -10,7 +10,6 @@ import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
   auditUpstreamSkills,
   installUpstreamSkills,
-  installUpstreamSkillsFromGit,
 } from '../cli/upstream-skills.mjs';
 import {
   AUTO_INVOKE_SKILLS,
@@ -23,11 +22,10 @@ import {
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 import { createCommandRunner } from '../core/lib/process-runner.mjs';
 
-test('upstream-skills exposes 3-export lifecycle seam, resolves tiers via dryRun, and installs+patches via command-runner', () => {
+test('upstream-skills exposes 2-export lifecycle seam, resolves tiers via dryRun, and installs+patches via command-runner', () => {
   assert.deepEqual(Object.keys(upstreamSkillsMod).sort(), [
     'auditUpstreamSkills',
     'installUpstreamSkills',
-    'installUpstreamSkillsFromGit',
   ]);
   assert.equal(CORE_SKILLS.length, 5);
   assert.equal(PLANNING_SKILLS.length, 3);
@@ -44,7 +42,14 @@ test('upstream-skills exposes 3-export lifecycle seam, resolves tiers via dryRun
     },
   });
   assert.equal(called, false);
-  assert.deepEqual(dryCore, { expected: [...CORE_SKILLS], dryRun: true });
+  assert.deepEqual(dryCore, {
+    expected: [...CORE_SKILLS],
+    installed: [],
+    patched: [],
+    transport: 'npx',
+    dryRun: true,
+    offline: false,
+  });
   assert.deepEqual(installUpstreamSkills({ withPlanning: true, dryRun: true }).expected, [
     ...CORE_SKILLS,
     ...PLANNING_SKILLS,
@@ -54,13 +59,22 @@ test('upstream-skills exposes 3-export lifecycle seam, resolves tiers via dryRun
     ...EXTRA_SKILLS,
   ]);
   assert.deepEqual(
-    installUpstreamSkillsFromGit('/unused', {
+    installUpstreamSkills({
+      transport: 'git',
+      skillsRoot: '/unused',
       withPlanning: true,
       withExtras: true,
       withDeepModules: true,
       dryRun: true,
     }),
-    [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS, 'setup-ts-deep-modules']
+    {
+      expected: [...CORE_SKILLS, ...PLANNING_SKILLS, ...EXTRA_SKILLS, 'setup-ts-deep-modules'],
+      installed: [],
+      patched: [],
+      transport: 'git',
+      dryRun: true,
+      offline: false,
+    }
   );
 
   // Empty isolated env does not leak host os.homedir() during auditUpstreamSkills.
@@ -408,7 +422,7 @@ test('installUpstreamSkills patches auto-invoke skills transactionally across re
   }
 });
 
-test('installUpstreamSkillsFromGit pins fetch to UPSTREAM_REF by default and honors --upstream-ref override', () => {
+test('installUpstreamSkills(transport=git) pins fetch to UPSTREAM_REF by default and honors --upstream-ref override', () => {
   const parsedDefault = parseCliArgs(['install', '--host', 'gemini']);
   assert.equal(parsedDefault.opts.upstreamRef, undefined);
   const parsedCustom = parseCliArgs(['install', '--host', 'gemini', '--upstream-ref', 'main']);
@@ -432,7 +446,9 @@ test('installUpstreamSkillsFromGit pins fetch to UPSTREAM_REF by default and hon
       return { status: 0, stdout: '', stderr: '' };
     };
 
-    installUpstreamSkillsFromGit(skillsRoot, { spawn: fakeSpawn });
+    const pinRes = installUpstreamSkills({ transport: 'git', skillsRoot, spawn: fakeSpawn });
+    assert.equal(pinRes.transport, 'git');
+    assert.deepEqual(pinRes.installed, [...CORE_SKILLS]);
     assert.equal(calls.length, 4);
     assert.equal(calls[0].cmd, 'git');
     assert.deepEqual(calls[0].args.slice(0, 2), ['init', '-q']);
@@ -440,7 +456,9 @@ test('installUpstreamSkillsFromGit pins fetch to UPSTREAM_REF by default and hon
     assert.deepEqual(calls[3].args.slice(2), ['checkout', '--quiet', 'FETCH_HEAD']);
 
     const overrideCalls = [];
-    installUpstreamSkillsFromGit(skillsRoot, {
+    installUpstreamSkills({
+      transport: 'git',
+      skillsRoot,
       upstreamRef: 'main',
       spawn: (cmd, args) => {
         overrideCalls.push({ cmd, args });
@@ -459,7 +477,9 @@ test('installUpstreamSkillsFromGit pins fetch to UPSTREAM_REF by default and hon
 
     assert.throws(
       () =>
-        installUpstreamSkillsFromGit(skillsRoot, {
+        installUpstreamSkills({
+          transport: 'git',
+          skillsRoot,
           upstreamRef: 'nonexistent-ref',
           spawn: (cmd, args) =>
             args[2] === 'fetch'
@@ -480,15 +500,19 @@ test('offline fallback installs all 5 CORE_SKILLS with zero git/npx calls and CL
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-offline-'));
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   try {
-    // 1. installUpstreamSkillsFromGit({ offline: true }) installs all 5 CORE_SKILLS without calling spawn.
+    // 1. installUpstreamSkills({ transport: 'git', offline: true }) installs all 5 CORE_SKILLS without calling spawn.
     const gitSkillsRoot = path.join(tmp, 'git-skills');
-    const installedGit = installUpstreamSkillsFromGit(gitSkillsRoot, {
+    const installedGit = installUpstreamSkills({
+      transport: 'git',
+      skillsRoot: gitSkillsRoot,
       offline: true,
       spawn: () => {
         throw new Error('git should not be called in offline mode');
       },
     });
-    assert.deepEqual(installedGit, [...CORE_SKILLS]);
+    assert.equal(installedGit.transport, 'local');
+    assert.equal(installedGit.offline, true);
+    assert.deepEqual(installedGit.installed, [...CORE_SKILLS]);
     for (const skill of CORE_SKILLS) {
       assert.equal(fs.existsSync(path.join(gitSkillsRoot, skill, 'SKILL.md')), true);
     }
@@ -526,4 +550,21 @@ test('offline fallback installs all 5 CORE_SKILLS with zero git/npx calls and CL
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('installUpstreamSkills validates transport, infers git/npx/local cleanly, and rejects invalid transport', () => {
+  assert.throws(
+    () => installUpstreamSkills({ transport: 'ftp', dryRun: true }),
+    (err) => err instanceof TypeError && /Unsupported upstream skills transport: ftp/.test(err.message)
+  );
+  assert.equal(installUpstreamSkills({ skillsRoot: '/tmp/skills', dryRun: true }).transport, 'git');
+  assert.equal(installUpstreamSkills({ targetAgent: 'antigravity', dryRun: true }).transport, 'npx');
+  assert.deepEqual(installUpstreamSkills({ offline: true, dryRun: true }), {
+    expected: [...CORE_SKILLS],
+    installed: [],
+    patched: [],
+    transport: 'local',
+    dryRun: true,
+    offline: true,
+  });
 });

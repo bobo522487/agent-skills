@@ -1,6 +1,6 @@
 // Deep upstream skill lifecycle module: tiered skill resolution, host skill path resolution,
-// multi-transport installation (npx skills for Antigravity, two-phase pinned git fetch for Gemini),
-// transactional frontmatter patching with rollback, and unified health diagnostics.
+// unified multi-transport installation (npx, pinned git fetch, local/offline directory),
+// single frontmatter guard primitive with transactional rollback, and unified health diagnostics.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -20,6 +20,7 @@ import { createCommandRunner } from '../core/lib/process-runner.mjs';
 
 const UPSTREAM_INSTALL_TIMEOUT_MS = 120_000;
 const OPTIONAL_SKILLS = Object.freeze([...PLANNING_SKILLS, ...EXTRA_SKILLS]);
+const VALID_TRANSPORTS = new Set(['npx', 'git', 'local']);
 const DEFAULT_FALLBACK_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'fallback-skills');
 
 /** Resolve ordered, deduplicated upstream skill list from install tier flags. */
@@ -52,16 +53,24 @@ function resolveFsHandle(fsImpl = fs, { requireWrite = false } = {}) {
   };
 }
 
+/** Single frontmatter guard primitive shared by copy-time stripping, post-npx patching, and doctor --fix. */
+function stripAutoInvokeGuard(raw, sourceLabel) {
+  if (!hasFrontmatterKey(raw, 'disable-model-invocation')) {
+    return { content: raw, changed: false };
+  }
+  const { content: next, changed } = removeFrontmatterKey(raw, 'disable-model-invocation');
+  if (!changed || hasFrontmatterKey(next, 'disable-model-invocation')) {
+    throw new Error(
+      `Frontmatter patch assertion failed for ${sourceLabel}: disable-model-invocation still present`
+    );
+  }
+  return { content: next, changed: true };
+}
+
 function planSkillPatch(filePath, readFileSync) {
   const original = readFileSync(filePath, 'utf8');
-  if (!hasFrontmatterKey(original, 'disable-model-invocation')) {
-    return { filePath, original, next: original, needsWrite: false };
-  }
-  const { content: next, changed } = removeFrontmatterKey(original, 'disable-model-invocation');
-  if (!changed || hasFrontmatterKey(next, 'disable-model-invocation')) {
-    throw new Error(`Frontmatter patch assertion failed for ${filePath}: disable-model-invocation still present`);
-  }
-  return { filePath, original, next, needsWrite: true };
+  const { content: next, changed } = stripAutoInvokeGuard(original, filePath);
+  return { filePath, original, next, needsWrite: changed };
 }
 
 function findUpstreamSkillDir(upstreamRepoDir, skillName) {
@@ -93,10 +102,7 @@ function copyUpstreamSkillDir(srcDir, destDir, { stripDisableAutoInvoke = false 
     } else if (entry.isFile()) {
       if (entry.name === 'SKILL.md' && stripDisableAutoInvoke) {
         const raw = fs.readFileSync(srcPath, 'utf8');
-        const next = removeFrontmatterKey(raw, 'disable-model-invocation').content;
-        if (hasFrontmatterKey(next, 'disable-model-invocation')) {
-          throw new Error(`Frontmatter patch assertion failed for ${srcPath}: disable-model-invocation still present`);
-        }
+        const { content: next } = stripAutoInvokeGuard(raw, srcPath);
         fs.writeFileSync(destPath, next, 'utf8');
       } else {
         fs.copyFileSync(srcPath, destPath);
@@ -120,47 +126,155 @@ function getSkillCandidateFiles(skillName, env = process.env) {
   ];
 }
 
-/** Install upstream skills via npx skills CLI with explicit timeout and env propagation. */
+function resolveDefaultSkillsRoot(env = process.env) {
+  if (env?.GEMINI_HOME) {
+    return path.join(env.GEMINI_HOME, 'config', 'skills');
+  }
+  return path.join(resolveHostHome(env) || os.homedir(), '.gemini', 'config', 'skills');
+}
+
+function resolveTransport({ transport, offline, upstreamSourceDir, skillsRoot, targetAgent }) {
+  if (transport != null && !VALID_TRANSPORTS.has(transport)) {
+    throw new TypeError(`Unsupported upstream skills transport: ${String(transport)}`);
+  }
+  if (offline || upstreamSourceDir) return 'local';
+  if (transport) return transport;
+  if (skillsRoot && !targetAgent) return 'git';
+  return 'npx';
+}
+
+function fetchUpstreamRepoToTemp({ upstreamRef, env, spawn, timeoutMs }) {
+  const cloneTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-upstream-skills-'));
+  const run = createCommandRunner({ spawn });
+  const repoUrl = `https://github.com/${UPSTREAM_REPO}.git`;
+  const ref =
+    typeof upstreamRef === 'string' && upstreamRef.trim() ? upstreamRef.trim() : UPSTREAM_REF;
+  const gitSteps = [
+    ['init', '-q', cloneTmpDir],
+    ['-C', cloneTmpDir, 'remote', 'add', 'origin', repoUrl],
+    ['-C', cloneTmpDir, 'fetch', '--depth', '1', 'origin', ref],
+    ['-C', cloneTmpDir, 'checkout', '--quiet', 'FETCH_HEAD'],
+  ];
+  for (const args of gitSteps) {
+    const r = run('git', args, { env, timeoutMs });
+    if (!r.ok) {
+      safeRemove(cloneTmpDir);
+      throw new Error(
+        `Failed to fetch upstream skills from ${UPSTREAM_REPO}@${ref} (${r.summary})`
+      );
+    }
+  }
+  return cloneTmpDir;
+}
+
+/**
+ * Two-phase atomic skill installer from a local or freshly-cloned repo directory:
+ * pre-validates all required skills before mutating any destination directory,
+ * strips disable-model-invocation on auto-invoke skills, and runs optional transformSkillDir.
+ */
+function installFromSourceDir({
+  skillsRoot,
+  skillNames,
+  sourceRepoDir,
+  autoInvokeSkills = AUTO_INVOKE_SKILLS,
+  transformSkillDir,
+  renameSync = fs.renameSync,
+  rmSync = fs.rmSync,
+}) {
+  const autoInvokeSet = new Set(autoInvokeSkills);
+
+  // Phase 1: pre-validate every required upstream skill exists before mutating destination dirs.
+  const planned = [];
+  const missing = [];
+  for (const skill of skillNames) {
+    const srcDir = findUpstreamSkillDir(sourceRepoDir, skill);
+    if (!srcDir) {
+      missing.push(skill);
+    } else {
+      planned.push({ skill, srcDir });
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(`Upstream skill(s) not found in ${sourceRepoDir}: ${missing.join(', ')}`);
+  }
+
+  // Phase 2: atomically install each validated skill directory.
+  const installed = [];
+  for (const { skill, srcDir } of planned) {
+    const destDir = path.join(skillsRoot, skill);
+    const stripDisableAutoInvoke = autoInvokeSet.has(skill);
+
+    atomicReplaceDir(
+      destDir,
+      (tmpDir) => {
+        copyUpstreamSkillDir(srcDir, tmpDir, { stripDisableAutoInvoke });
+        if (typeof transformSkillDir === 'function') {
+          transformSkillDir({
+            skill,
+            srcDir,
+            tmpDir,
+            sourceRepoDir,
+            findUpstreamSkillDir: (name) => findUpstreamSkillDir(sourceRepoDir, name),
+          });
+        }
+      },
+      { renameSync, rmSync }
+    );
+    installed.push(skill);
+  }
+  return installed;
+}
+
+/**
+ * Unified upstream skill installer across all supported transports:
+ * - 'local': offline bundled fallback or caller-supplied upstreamSourceDir
+ * - 'git': two-phase pinned git-fetch from UPSTREAM_REPO@UPSTREAM_REF
+ * - 'npx': npx skills@latest CLI + transactional frontmatter patching
+ */
 export function installUpstreamSkills({
-  targetAgent = 'antigravity',
+  transport,
+  targetAgent,
+  skillsRoot,
+  skillNames,
   withPlanning = false,
   withExtras = false,
   withDeepModules = false,
   dryRun = false,
   offline = false,
+  autoInvokeSkills = AUTO_INVOKE_SKILLS,
   upstreamSourceDir,
   fallbackSourceDir = DEFAULT_FALLBACK_DIR,
-  skillsRoot,
+  upstreamRef = UPSTREAM_REF,
+  transformSkillDir,
   env = process.env,
   timeoutMs = UPSTREAM_INSTALL_TIMEOUT_MS,
   runner = createCommandRunner(),
+  spawn,
   getCandidates,
   fsImpl = fs,
+  renameSync = fs.renameSync,
+  rmSync = fs.rmSync,
 } = {}) {
-  const expected = resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
-  const flags = expected.map((skill) => `--skill=${skill}`);
+  const expected = Array.isArray(skillNames)
+    ? [...skillNames]
+    : resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
+  const effectiveTransport = resolveTransport({
+    transport,
+    offline,
+    upstreamSourceDir,
+    skillsRoot,
+    targetAgent,
+  });
+  const isOffline = Boolean(offline || effectiveTransport === 'local');
 
   if (dryRun) {
-    return { expected, dryRun: true, ...(offline ? { offline: true } : {}) };
-  }
-
-  if (offline || upstreamSourceDir) {
-    const sourceDir = upstreamSourceDir || fallbackSourceDir;
-    const targetRoot =
-      skillsRoot ||
-      (env?.GEMINI_HOME
-        ? path.join(env.GEMINI_HOME, 'config', 'skills')
-        : path.join(resolveHostHome(env) || os.homedir(), '.gemini', 'config', 'skills'));
-    const installed = installUpstreamSkillsFromGit(targetRoot, {
-      skillNames: expected,
-      upstreamSourceDir: sourceDir,
-      env,
-    });
     return {
       expected,
-      patched: installed.map((skill) => ({ skill, status: 'offline-installed' })),
-      dryRun: false,
-      offline: true,
+      installed: [],
+      patched: [],
+      transport: effectiveTransport,
+      dryRun: true,
+      offline: isOffline,
     };
   }
 
@@ -169,18 +283,59 @@ export function installUpstreamSkills({
       ? timeoutMs
       : UPSTREAM_INSTALL_TIMEOUT_MS;
 
+  if (effectiveTransport === 'local' || effectiveTransport === 'git') {
+    const targetRoot = skillsRoot || resolveDefaultSkillsRoot(env);
+    let cloneTmpDir = null;
+    const sourceRepoDir =
+      effectiveTransport === 'local'
+        ? upstreamSourceDir || fallbackSourceDir
+        : (cloneTmpDir = fetchUpstreamRepoToTemp({
+            upstreamRef,
+            env,
+            spawn,
+            timeoutMs: effectiveTimeoutMs,
+          }));
+
+    try {
+      const installed = installFromSourceDir({
+        skillsRoot: targetRoot,
+        skillNames: expected,
+        sourceRepoDir,
+        autoInvokeSkills,
+        transformSkillDir,
+        renameSync,
+        rmSync,
+      });
+      return {
+        expected,
+        installed,
+        patched:
+          effectiveTransport === 'local'
+            ? installed.map((skill) => ({ skill, status: 'offline-installed' }))
+            : [],
+        transport: effectiveTransport,
+        dryRun: false,
+        offline: isOffline,
+      };
+    } finally {
+      if (cloneTmpDir) safeRemove(cloneTmpDir);
+    }
+  }
+
+  const effectiveAgent = targetAgent || 'antigravity';
+  const flags = expected.map((skill) => `--skill=${skill}`);
   const res = runner(
     'npx',
-    ['-y', 'skills@latest', 'add', UPSTREAM_REPO, ...flags, '-g', '-a', targetAgent, '-y'],
+    ['-y', 'skills@latest', 'add', UPSTREAM_REPO, ...flags, '-g', '-a', effectiveAgent, '-y'],
     { env, stdio: 'inherit', timeoutMs: effectiveTimeoutMs }
   );
   if (!res?.ok) {
     throw new Error(
-      `Failed to install upstream skills (${UPSTREAM_REPO}) for agent "${targetAgent}"${res?.summary ? `: ${res.summary}` : ''}`
+      `Failed to install upstream skills (${UPSTREAM_REPO}) for agent "${effectiveAgent}"${res?.summary ? `: ${res.summary}` : ''}`
     );
   }
 
-  const autoInvokeToPatch = expected.filter((skill) => AUTO_INVOKE_SKILLS.includes(skill));
+  const autoInvokeToPatch = expected.filter((skill) => autoInvokeSkills.includes(skill));
   const patched = patchAndVerifySkills({
     skillNames: autoInvokeToPatch,
     env,
@@ -189,119 +344,14 @@ export function installUpstreamSkills({
     fsImpl,
   });
 
-  return { expected, patched, dryRun: false };
-}
-
-/**
- * Two-phase pinned git-fetch upstream skill installer (pre-validates all required skills before mutating
- * any destination directory, strips disable-model-invocation on auto-invoke skills, and supports
- * an optional host-specific transformSkillDir hook).
- */
-export function installUpstreamSkillsFromGit(
-  skillsRoot,
-  {
-    skillNames,
-    withPlanning = false,
-    withExtras = false,
-    withDeepModules = false,
-    dryRun = false,
-    offline = false,
-    autoInvokeSkills = AUTO_INVOKE_SKILLS,
-    upstreamSourceDir,
-    fallbackSourceDir = DEFAULT_FALLBACK_DIR,
-    upstreamRef = UPSTREAM_REF,
-    transformSkillDir,
-    env = process.env,
-    spawn,
-    timeoutMs = UPSTREAM_INSTALL_TIMEOUT_MS,
-    renameSync = fs.renameSync,
-    rmSync = fs.rmSync,
-  } = {}
-) {
-  const resolvedSkillNames = Array.isArray(skillNames)
-    ? skillNames
-    : resolveRequestedSkills({ withPlanning, withExtras, withDeepModules });
-
-  if (dryRun) {
-    return [...resolvedSkillNames];
-  }
-
-  let cloneTmpDir = null;
-  let sourceRepoDir = upstreamSourceDir || (offline ? fallbackSourceDir : undefined);
-
-  if (!sourceRepoDir) {
-    cloneTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-upstream-skills-'));
-    const run = createCommandRunner({ spawn });
-    const repoUrl = `https://github.com/${UPSTREAM_REPO}.git`;
-    const ref =
-      typeof upstreamRef === 'string' && upstreamRef.trim() ? upstreamRef.trim() : UPSTREAM_REF;
-    const gitSteps = [
-      ['init', '-q', cloneTmpDir],
-      ['-C', cloneTmpDir, 'remote', 'add', 'origin', repoUrl],
-      ['-C', cloneTmpDir, 'fetch', '--depth', '1', 'origin', ref],
-      ['-C', cloneTmpDir, 'checkout', '--quiet', 'FETCH_HEAD'],
-    ];
-    for (const args of gitSteps) {
-      const r = run('git', args, { env, timeoutMs });
-      if (!r.ok) {
-        safeRemove(cloneTmpDir);
-        throw new Error(
-          `Failed to fetch upstream skills from ${UPSTREAM_REPO}@${ref} (${r.summary})`
-        );
-      }
-    }
-    sourceRepoDir = cloneTmpDir;
-  }
-
-  const autoInvokeSet = new Set(autoInvokeSkills);
-  const installed = [];
-
-  try {
-    // Phase 1: pre-validate every required upstream skill exists before mutating destination dirs.
-    const planned = [];
-    const missing = [];
-    for (const skill of resolvedSkillNames) {
-      const srcDir = findUpstreamSkillDir(sourceRepoDir, skill);
-      if (!srcDir) {
-        missing.push(skill);
-      } else {
-        planned.push({ skill, srcDir });
-      }
-    }
-    if (missing.length > 0) {
-      throw new Error(
-        `Upstream skill(s) not found in ${sourceRepoDir}: ${missing.join(', ')}`
-      );
-    }
-
-    // Phase 2: atomically install each validated skill directory.
-    for (const { skill, srcDir } of planned) {
-      const destDir = path.join(skillsRoot, skill);
-      const stripDisableAutoInvoke = autoInvokeSet.has(skill);
-
-      atomicReplaceDir(
-        destDir,
-        (tmpDir) => {
-          copyUpstreamSkillDir(srcDir, tmpDir, { stripDisableAutoInvoke });
-          if (typeof transformSkillDir === 'function') {
-            transformSkillDir({
-              skill,
-              srcDir,
-              tmpDir,
-              sourceRepoDir,
-              findUpstreamSkillDir: (name) => findUpstreamSkillDir(sourceRepoDir, name),
-            });
-          }
-        },
-        { renameSync, rmSync }
-      );
-      installed.push(skill);
-    }
-  } finally {
-    if (cloneTmpDir) safeRemove(cloneTmpDir);
-  }
-
-  return installed;
+  return {
+    expected,
+    installed: [...expected],
+    patched,
+    transport: 'npx',
+    dryRun: false,
+    offline: false,
+  };
 }
 
 /** Transactionally strip disable-model-invocation, verify writes, and roll back via the same fs handle on failure. */
