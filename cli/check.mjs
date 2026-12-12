@@ -1,7 +1,8 @@
-// Unified terminal & CI verification command: runs deterministic review-scope scoring
-// and the same fail-fast physical stop-gate used by host adapters.
+// Unified terminal & CI verification command: runs deterministic review-scope scoring,
+// ADR-0006 prose budget audit, the fail-fast physical stop-gate, and optional L4/L5 verify commands.
 
 import { readWorkingTreeSnapshot } from '../core/lib/git-status.mjs';
+import { auditProseBudget } from '../core/prose-audit.mjs';
 import { computeReviewScope } from '../core/review-scope.mjs';
 import { createMemoryStateStore, evaluateStopGate } from '../core/stop-gate.mjs';
 
@@ -15,7 +16,7 @@ const CI_COMMAND_TIMEOUT_MS = 120_000;
 
 export async function runCheck(
   cwd = process.cwd(),
-  { withDiff = false, skipGate = false, ci = false, commandRunner } = {}
+  { withDiff = false, skipGate = false, verify = false, ci = false, commandRunner } = {}
 ) {
   const snapshot = await readWorkingTreeSnapshot(cwd, {
     includeStats: true,
@@ -24,7 +25,7 @@ export async function runCheck(
   });
   const scope = await computeReviewScope(cwd, { withDiff, snapshot });
   if (scope.error) {
-    return { ok: false, cwd, scope, gate: null };
+    return { ok: false, cwd, scope, gate: null, prose: null, ...(verify ? { verify: null } : {}) };
   }
 
   let gate = { decision: 'allow', status: 'skipped', reason: 'skipped' };
@@ -40,13 +41,37 @@ export async function runCheck(
     });
   }
 
+  const prose = auditProseBudget(cwd);
+
+  let verifyResult = null;
+  if (verify) {
+    verifyResult = await evaluateStopGate({
+      cwd,
+      snapshot,
+      stateStore: createMemoryStateStore(),
+      turnPhase: 'fresh-turn',
+      forceGate: true,
+      gateField: 'verify',
+      commandTimeoutMs: CI_COMMAND_TIMEOUT_MS,
+      ...(typeof commandRunner === 'function' ? { commandRunner } : {}),
+    });
+  }
+
   const missingGateInCi = ci && gate.status === 'unconfigured';
-  const ok = !scope.error && gate.decision !== 'continue' && !missingGateInCi;
-  return { ok, cwd, scope, gate };
+  const verifyFailed = Boolean(verifyResult && verifyResult.decision === 'continue');
+  const ok = !scope.error && gate.decision !== 'continue' && !missingGateInCi && prose.ok && !verifyFailed;
+  return {
+    ok,
+    cwd,
+    scope,
+    gate,
+    prose,
+    ...(verify ? { verify: verifyResult } : {}),
+  };
 }
 
 export function formatCheckReport(result) {
-  const { ok, scope, gate } = result;
+  const { ok, scope, gate, prose, verify } = result;
   if (scope?.error) {
     return `✗ sdd-forge check 失败：${scope.error}\n`;
   }
@@ -83,6 +108,28 @@ export function formatCheckReport(result) {
     lines.push(`  物理门禁：已跳过（${gate.bypassReason || 'bypassed'}）`);
   } else {
     lines.push(`  物理门禁：PASS（${gate.status || 'passed'}）`);
+  }
+
+  if (prose) {
+    if (prose.ok) {
+      lines.push('  文档预算：PASS');
+    } else {
+      lines.push(`  文档预算：FAIL（${prose.violations.length} 项违规）`);
+      for (const v of prose.violations) {
+        lines.push(`    - ${v.message}`);
+      }
+    }
+  }
+
+  if (verify) {
+    if (verify.decision === 'continue') {
+      lines.push(`  实证验证：FAIL（${verify.runner || 'verify'}）`);
+      if (verify.detail) lines.push(`  验证详情：${verify.detail}`);
+    } else if (verify.status === 'unconfigured') {
+      lines.push('  实证验证：未配置（可在 .sdd-forge.json 添加 verify 数组或运行 /create-verification）');
+    } else {
+      lines.push(`  实证验证：PASS（${verify.status || 'passed'}）`);
+    }
   }
 
   return `${lines.join('\n')}\n`;

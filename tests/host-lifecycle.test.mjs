@@ -396,13 +396,20 @@ test('cli/hosts/index exposes unified host registry seam and all 6 host adapters
     'codex',
   ]);
 
-  // Every registered host adapter returns a boolean healthy flag from doctor()
-  const emptyEnv = { PATH: '' };
-  for (const adapter of Object.values(hostRegistryMod.HOST_ADAPTERS)) {
-    const report = adapter.doctor(emptyEnv);
-    assert.equal(report.host, adapter.name);
-    assert.equal(typeof report.healthy, 'boolean', `${adapter.name}.doctor() must return boolean healthy`);
-    assert.equal(report.healthy, false);
+  // Every registered host adapter returns a boolean healthy flag from doctor().
+  // Pass an explicit isolated HOME so doctor() never falls back to the real
+  // host home (which may hold a locally installed DSH profile / plugin).
+  const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-doctor-empty-'));
+  const emptyEnv = { PATH: '', HOME: emptyHome, USERPROFILE: emptyHome };
+  try {
+    for (const adapter of Object.values(hostRegistryMod.HOST_ADAPTERS)) {
+      const report = adapter.doctor(emptyEnv);
+      assert.equal(report.host, adapter.name);
+      assert.equal(typeof report.healthy, 'boolean', `${adapter.name}.doctor() must return boolean healthy`);
+      assert.equal(report.healthy, false);
+    }
+  } finally {
+    fs.rmSync(emptyHome, { recursive: true, force: true });
   }
 
   // CLI doctor report includes aggregate top-level healthy boolean and keeps exit 0

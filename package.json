@@ -18,6 +18,7 @@
     "./core/change-packet": "./core/change-packet.mjs",
     "./core/review-scope": "./core/review-scope.mjs",
     "./core/stop-gate": "./core/stop-gate.mjs",
+    "./core/prose-audit": "./core/prose-audit.mjs",
     "./adapters/dsh": "./adapters/dsh/index.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"

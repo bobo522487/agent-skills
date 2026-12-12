@@ -11,8 +11,8 @@ Zero-dependency Node.js (`>= 20.0.0`) ESM CLI and skills framework for Antigravi
 - Compute review scope: `node ./core/review-scope.mjs --with-diff`
 
 ## Project Layout
-- `core/` — deterministic kernel (contracts, review-scope, stop-gate, doc-contract, update-check) and `core/lib/` primitives
-- `cli/` — `sdd-forge` CLI (`init`, `install`, `uninstall`, `doctor`, `check`)
+- `core/` — deterministic kernel (contracts, review-scope, stop-gate, doc-contract, change-packet, prose-audit) and `core/lib/` primitives
+- `cli/` — `sdd-forge` CLI (`init`, `change`, `install`, `uninstall`, `doctor`, `check`)
 - `adapters/` — thin host adapters (`antigravity/`, `dsh/`, `gemini/`, plus skill-host factory)
 - `shared/` — distributed static rules (`shared/rules/AGENTS.md`), agents, skills, and templates (`shared/templates/`)
 - `tests/` — Node built-in test runner (`node --test`)
@@ -21,7 +21,7 @@ Zero-dependency Node.js (`>= 20.0.0`) ESM CLI and skills framework for Antigravi
 ## Architecture & Boundaries
 - Unidirectional dependencies: `cli/` and `adapters/` may import `core/` and read `shared/`; `core/` must never import `cli/` or `adapters/`.
 - Public entrypoints: external and cross-package imports must go through `package.json#exports` only.
-- Single source of truth: constants live in `core/contract.mjs`, doc scaffolding in `core/doc-contract.mjs`, and distributed workflow rules in `shared/rules/AGENTS.md`.
+- Single source of truth: constants live in `core/contract.mjs`, doc scaffolding in `core/doc-contract.mjs`, prose guardrails in `core/prose-audit.mjs`, and distributed workflow rules in `shared/rules/AGENTS.md`.
 - Do not hand-edit installed host copies under user home directories; test installation and repair via `sdd-forge install` / `doctor --fix` against temp dirs.
 
 ## Verification & PR Expectations
@@ -29,6 +29,5 @@ Zero-dependency Node.js (`>= 20.0.0`) ESM CLI and skills framework for Antigravi
 - Never commit secrets, tokens, or local credentials.
 
 ## Agent Workflow Pointers
-- Issue tracker (`bobo522487/agent-skills` via `gh` CLI): `docs/agents/issue-tracker.md`
-- Domain docs (`GLOSSARY.md` and `docs/adr/` at repo root): `docs/agents/domain.md`
-- Architecture & coding standards (read on demand): `docs/architecture.md`, `docs/coding-standards.md`
+- Domain glossary & architectural decisions: `GLOSSARY.md`, `docs/adr/`
+- Distributed agent rules & templates: `shared/rules/AGENTS.md`, `shared/templates/`

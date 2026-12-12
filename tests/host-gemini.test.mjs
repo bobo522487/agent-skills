@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { geminiAdapter } from '../cli/hosts/gemini.mjs';
 import { installUpstreamSkills } from '../cli/upstream-skills.mjs';
-import { AUTO_INVOKE_SKILLS, CORE_SKILLS, EXTRA_SKILLS, PLANNING_SKILLS } from '../core/contract.mjs';
+import { AUTO_INVOKE_SKILLS, CORE_SKILLS, EXTRA_SKILLS, NATIVE_ON_DEMAND_SKILLS, PLANNING_SKILLS } from '../core/contract.mjs';
 import { hasFrontmatterKey } from '../core/lib/frontmatter.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -54,6 +54,14 @@ test('geminiAdapter installs sdd-forge + minimal CORE_SKILLS atomically, support
     assert.equal(res.installed, true);
     assert.equal(res.skillName, 'sdd-forge');
     assert.deepEqual(res.upstreamSkills, [...CORE_SKILLS]);
+
+    // Verify native on-demand skills are installed with disable-model-invocation: true preserved
+    assert.deepEqual(res.nativeOnDemandSkills, [...NATIVE_ON_DEMAND_SKILLS]);
+    for (const nativeSkill of NATIVE_ON_DEMAND_SKILLS) {
+      const nativeFile = path.join(skillsRoot, nativeSkill, 'SKILL.md');
+      assert.equal(fs.existsSync(nativeFile), true, `${nativeSkill} should be installed`);
+      assert.equal(hasFrontmatterKey(fs.readFileSync(nativeFile, 'utf8'), 'disable-model-invocation'), true);
+    }
 
     // Verify self-contained grill-with-docs bundling and agents/openai.yaml exclusion
     assert.equal(fs.existsSync(path.join(skillsRoot, 'grill-with-docs', 'references', 'grilling.md')), true);

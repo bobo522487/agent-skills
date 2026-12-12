@@ -26,7 +26,7 @@ const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
   '  sdd-forge change <new <name> [--bugfix]|status|archive <name> [--force]> [--cwd <dir>]\n' +
-  '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate]\n' +
+  '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate] [--verify] [--ci]\n' +
   `  sdd-forge install [--host ${HOST_UNION}] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n` +
   `  sdd-forge uninstall [--host ${HOST_UNION}] [--profile <name>] [--dry-run]\n` +
   `  sdd-forge doctor [--host ${HOST_UNION}] [--profile <name>] [--fix] [--check-update]\n` +
@@ -150,6 +150,7 @@ const COMMANDS = {
       json: { type: 'boolean', default: false },
       'with-diff': { type: 'boolean', default: false },
       'skip-gate': { type: 'boolean', default: false },
+      verify: { type: 'boolean', default: false },
       ci: { type: 'boolean', default: false },
     },
     parse(values, base) {
@@ -159,6 +160,7 @@ const COMMANDS = {
         json: Boolean(values.json),
         withDiff: Boolean(values['with-diff']),
         skipGate: Boolean(values['skip-gate']),
+        verify: Boolean(values.verify),
         ci: Boolean(values.ci),
         ...base,
       };
@@ -167,6 +169,7 @@ const COMMANDS = {
       return runCheck(opts.cwd, {
         withDiff: opts.withDiff,
         skipGate: opts.skipGate,
+        verify: opts.verify,
         ci: opts.ci,
       });
     },

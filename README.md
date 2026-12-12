@@ -34,7 +34,7 @@ npx github:bobo522487/agent-skills uninstall
 ```
 
 - **分层上游技能**：默认仅安装 5 个最小闭环核心技能（`grill-with-docs`、`domain-modeling`、`implement`、`tdd`、`codebase-design`），降低每轮系统提示上下文税；需要 Issue Tracker 规划链或独立排障/重构/复盘工具时可按需叠加 `--with-planning` 与 `--with-extras`。
-- **结构化行为补丁**：安装器使用 `core/lib/frontmatter.mjs` 精确移除 6 个日常 `mattpocock/skills` 技能中的 `disable-model-invocation` 并执行写后断言（失败即中止，绝不静默退化）。
+- **结构化行为补丁**：安装器使用 `core/lib/frontmatter.mjs` 精确移除 2 个日常 `mattpocock/skills` 技能中的 `disable-model-invocation` 并执行写后断言（失败即中止，绝不静默退化）。
 - **原子组装校验**：安装 Antigravity 时仅把 `core/` + `adapters/antigravity/` + `shared/` 组装到临时目录，通过 `agy plugin validate --strict` 后再替换。
 - **真实 DSH 注册**：DSH 只加载 profile 的 `dsh.profile.bundles`；安装器复制 bundle 后会调用 `dsh plugin --profile <name> add <abs dir>`，随后校验 profile manifest 确已声明该 bundle，否则报错退出。`sdd-forge doctor --host dsh` 同时报告安装与注册状态。
 

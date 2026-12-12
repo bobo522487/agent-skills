@@ -201,21 +201,26 @@ async function detectRunner(ws, pkg, script = 'lint:boundaries') {
   return buildRunnerSpec('npm', script);
 }
 
-async function resolveGatePlan(cwd) {
+async function resolveGatePlan(cwd, gateField = 'gate') {
+  const field = gateField === 'verify' ? 'verify' : 'gate';
   const repoConfig = await readJsonFile(path.join(cwd, '.sdd-forge.json'));
-  const repoGate = parseGateSpecs(repoConfig?.gate);
+  const repoGate = parseGateSpecs(repoConfig?.[field]);
   if (repoGate.length > 0) {
     return { ok: true, specs: repoGate };
   }
 
   const pkg = await readJsonFile(path.join(cwd, 'package.json'));
   if (!pkg) {
-    return { ok: false, reason: 'no-package-json' };
+    return { ok: false, reason: field === 'verify' ? 'no-verify-configured' : 'no-package-json' };
   }
 
-  const pkgGate = parseGateSpecs(pkg?.sddForge?.gate);
+  const pkgGate = parseGateSpecs(pkg?.sddForge?.[field]);
   if (pkgGate.length > 0) {
     return { ok: true, specs: pkgGate };
+  }
+
+  if (field === 'verify') {
+    return { ok: false, reason: 'no-verify-configured' };
   }
 
   if (!pkg?.scripts || typeof pkg.scripts['lint:boundaries'] !== 'string') {
@@ -351,6 +356,7 @@ export async function evaluateStopGate({
   turnPhase = 'unknown',
   bypassReason = '',
   forceGate = false,
+  gateField = 'gate',
   snapshot = null,
   commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS,
   maxContinues = DEFAULT_MAX_CONTINUES,
@@ -362,7 +368,7 @@ export async function evaluateStopGate({
   }
 
   // O(1) short-circuit before scanning git status / diff / SHA-256.
-  const gatePlan = await resolveGatePlan(cwd);
+  const gatePlan = await resolveGatePlan(cwd, gateField);
   if (!gatePlan.ok) {
     return { decision: 'allow', status: 'unconfigured', reason: gatePlan.reason };
   }

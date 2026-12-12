@@ -29,8 +29,9 @@ test('upstream-skills exposes 2-export lifecycle seam, resolves tiers via dryRun
   ]);
   assert.equal(CORE_SKILLS.length, 5);
   assert.equal(PLANNING_SKILLS.length, 3);
-  assert.equal(EXTRA_SKILLS.length, 4);
-  assert.equal(AUTO_INVOKE_SKILLS.length, 6);
+  assert.equal(EXTRA_SKILLS.length, 5);
+  assert.equal(EXTRA_SKILLS.includes('handoff'), true);
+  assert.equal(AUTO_INVOKE_SKILLS.length, 2);
 
   // Tier resolution through both install seams in dryRun mode.
   let called = false;
@@ -386,7 +387,7 @@ test('installUpstreamSkills patches auto-invoke skills transactionally across re
     const implFile = path.join(gemHome, 'config', 'skills', 'implement', 'SKILL.md');
     fs.writeFileSync(implFile, '---\nname: implement\ndisable-model-invocation: true\n---\n', 'utf8');
     fs.rmSync(path.join(gemHome, 'config', 'skills', 'tdd'), { recursive: true, force: true });
-    // Optional skill absent on disk is ignored, but present & unpatched IS flagged.
+    // Optional skill (to-spec) keeps disable-model-invocation: true under ADR-0007 and must NOT be flagged unpatched.
     const optFile = path.join(gemHome, 'config', 'skills', 'to-spec', 'SKILL.md');
     fs.mkdirSync(path.dirname(optFile), { recursive: true });
     fs.writeFileSync(optFile, '---\nname: to-spec\ndisable-model-invocation: true\n---\n', 'utf8');
@@ -395,7 +396,6 @@ test('installUpstreamSkills patches auto-invoke skills transactionally across re
     assert.deepEqual(unhealthy.issues, [
       { skill: 'implement', status: 'unpatched', file: implFile },
       { skill: 'tdd', status: 'missing' },
-      { skill: 'to-spec', status: 'unpatched', file: optFile },
     ]);
 
     const unreadableAudit = auditUpstreamSkills({

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
-// Deterministic repository self-verification script (syntax, JSON manifests, and skill/agent frontmatter).
+// Deterministic repository self-verification script (syntax, JSON manifests, skill/agent frontmatter, and ADR-0006 prose audit).
 // Shared by .sdd-forge.json stop-gate and GitHub Actions CI via `sdd-forge check --ci`.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NATIVE_ON_DEMAND_SKILLS } from '../core/contract.mjs';
 import { getFrontmatterField } from '../core/lib/frontmatter.mjs';
+import { auditProseBudget } from '../core/prose-audit.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -53,11 +55,22 @@ for (const reviewerRel of [
   }
 }
 
-for (const skillRel of ['shared/skills/review-router/SKILL.md', 'shared/skills/sdd/SKILL.md']) {
+const nativeSkillFiles = [
+  'shared/skills/review-router/SKILL.md',
+  'shared/skills/sdd/SKILL.md',
+  ...NATIVE_ON_DEMAND_SKILLS.map((skill) => `shared/skills/${skill}/SKILL.md`),
+];
+for (const skillRel of nativeSkillFiles) {
   const content = fs.readFileSync(path.join(REPO_ROOT, skillRel), 'utf8');
   if (!getFrontmatterField(content, 'name') || !getFrontmatterField(content, 'description')) {
     throw new Error(`${skillRel} missing name or description in frontmatter`);
   }
 }
 
-process.stdout.write('verify-repo: syntax, JSON manifests, and frontmatter checks passed.\n');
+const proseAudit = auditProseBudget(REPO_ROOT, { mode: 'repo' });
+if (!proseAudit.ok) {
+  const details = proseAudit.violations.map((v) => `  - ${v.message}`).join('\n');
+  throw new Error(`prose-audit failed:\n${details}`);
+}
+
+process.stdout.write('verify-repo: syntax, JSON manifests, frontmatter, and prose-audit checks passed.\n');
