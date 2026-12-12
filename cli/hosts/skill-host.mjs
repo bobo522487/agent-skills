@@ -1,12 +1,13 @@
 // Shared deep factory for Agent-Skills-compatible hosts (Gemini, Claude Code, Cursor, Codex):
 // host detection, deterministic sdd-forge skill bundle assembly (.mjs -> .js ESM conversion),
-// tiered upstream skill lifecycle, uninstall, and self-healing doctor diagnostics.
+// native on-demand skill distribution, tiered upstream skill lifecycle, uninstall, and self-healing doctor diagnostics.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TEMPLATE_DOCS } from '../../core/contract.mjs';
+import { NATIVE_ON_DEMAND_SKILLS, TEMPLATE_DOCS } from '../../core/contract.mjs';
 import { atomicReplaceDir, copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
+import { auditNativeOnDemandSkills } from '../../core/prose-audit.mjs';
 import { auditUpstreamSkills, installUpstreamSkills } from '../upstream-skills.mjs';
 import { hasCommandOnPath } from './env-probe.mjs';
 
@@ -15,6 +16,7 @@ const CORE_SCRIPT_FILES = Object.freeze([
   'change-packet.mjs',
   'contract.mjs',
   'doc-contract.mjs',
+  'prose-audit.mjs',
   'review-scope.mjs',
   'stop-gate.mjs',
 ]);
@@ -52,6 +54,24 @@ function collectMjsFiles(dir, rootDir = dir) {
     }
   }
   return found.sort();
+}
+
+function installNativeOnDemandSkills(repoRoot, skillsRoot, { renameSync = fs.renameSync, rmSync = fs.rmSync } = {}) {
+  const installed = [];
+  for (const skill of NATIVE_ON_DEMAND_SKILLS) {
+    const srcDir = path.join(repoRoot, 'shared', 'skills', skill);
+    if (!fs.existsSync(path.join(srcDir, 'SKILL.md'))) continue;
+    const destDir = path.join(skillsRoot, skill);
+    atomicReplaceDir(
+      destDir,
+      (tmpDir) => {
+        copyDir(srcDir, tmpDir);
+      },
+      { renameSync, rmSync }
+    );
+    installed.push(skill);
+  }
+  return installed;
 }
 
 function assembleSkillBundle(repoRoot, destDir) {
@@ -170,6 +190,7 @@ export function createSkillHostAdapter({
         host: name,
         targetDir,
         skillsRoot,
+        nativeOnDemandSkills: [...NATIVE_ON_DEMAND_SKILLS],
         upstreamSkills,
         dryRun: true,
       };
@@ -182,6 +203,11 @@ export function createSkillHostAdapter({
       },
       { renameSync, rmSync }
     );
+
+    const installedNativeSkills = installNativeOnDemandSkills(repoRoot, skillsRoot, {
+      renameSync,
+      rmSync,
+    });
 
     const installedUpstreamSkills = skipUpstream
       ? []
@@ -207,6 +233,7 @@ export function createSkillHostAdapter({
       skillsRoot,
       installed: true,
       skillName: SKILL_NAME,
+      nativeOnDemandSkills: installedNativeSkills,
       upstreamSkills: installedUpstreamSkills,
     };
   }
@@ -225,6 +252,9 @@ export function createSkillHostAdapter({
       };
     }
     safeRemove(targetDir);
+    for (const skill of NATIVE_ON_DEMAND_SKILLS) {
+      safeRemove(path.join(skillsRoot, skill));
+    }
     return {
       host: name,
       targetDir,
@@ -259,6 +289,17 @@ export function createSkillHostAdapter({
       disallowedMjsFiles = disallowMjs ? collectMjsFiles(targetDir) : [];
     }
 
+    let nativeAudit = auditNativeOnDemandSkills(skillsRoot, NATIVE_ON_DEMAND_SKILLS, {
+      required: true,
+    });
+    if (fix && opts?.repoRoot && !nativeAudit.healthy) {
+      installNativeOnDemandSkills(opts.repoRoot, skillsRoot);
+      fixed.push({ target: 'native-on-demand-skills', status: 'rebuilt' });
+      nativeAudit = auditNativeOnDemandSkills(skillsRoot, NATIVE_ON_DEMAND_SKILLS, {
+        required: true,
+      });
+    }
+
     const upstreamAudit = auditUpstreamSkills({
       env,
       fix,
@@ -275,17 +316,20 @@ export function createSkillHostAdapter({
     }
 
     const skillInstalled = missingFiles.length === 0 && disallowedMjsFiles.length === 0;
+    const nativeSkillsHealthy = nativeAudit.healthy;
     const upstreamSkillsInstalled = upstreamAudit.healthy;
 
     return {
       host: name,
       skillInstalled,
+      nativeSkillsHealthy,
       upstreamSkillsInstalled,
-      healthy: skillInstalled && upstreamSkillsInstalled,
+      healthy: skillInstalled && nativeSkillsHealthy && upstreamSkillsInstalled,
       skillDir: targetDir,
       skillsRoot,
       missingFiles,
       disallowedMjsFiles,
+      nativeSkillIssues: nativeAudit.issues,
       upstreamSkillIssues: upstreamAudit.issues,
       ...(fix ? { fixed } : {}),
     };

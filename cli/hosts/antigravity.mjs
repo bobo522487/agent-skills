@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { createCommandRunner } from '../../core/lib/process-runner.mjs';
+import { auditNativeOnDemandSkills } from '../../core/prose-audit.mjs';
 import { auditUpstreamSkills, installUpstreamSkills } from '../upstream-skills.mjs';
 import { hasCommandOnPath } from './env-probe.mjs';
 
@@ -246,6 +247,12 @@ function doctorAntigravityHost(env = process.env, opts = {}) {
     fs.existsSync(path.join(dir, '.antigravity-plugin', 'plugin.json'))
   );
   const audit = auditUpstreamSkills({ env, fix });
+  const nativeSkillsRoot = pluginDir ? path.join(pluginDir, 'skills') : '';
+  const nativeAudit = pluginDir
+    ? auditNativeOnDemandSkills(nativeSkillsRoot, undefined, {
+        required: fs.existsSync(path.join(nativeSkillsRoot, 'sdd', 'SKILL.md')),
+      })
+    : { healthy: true, issues: [] };
 
   const pluginInstalled = Boolean(pluginDir);
   return {
@@ -253,8 +260,9 @@ function doctorAntigravityHost(env = process.env, opts = {}) {
     pluginInstalled,
     pluginDir: pluginDir || null,
     autoInvokeHealthy: audit.healthy,
-    healthy: pluginInstalled && audit.healthy,
-    skillIssues: audit.issues,
+    nativeSkillsHealthy: nativeAudit.healthy,
+    healthy: pluginInstalled && audit.healthy && nativeAudit.healthy,
+    skillIssues: [...audit.issues, ...nativeAudit.issues],
     ...(fix ? { fixed: audit.fixed || [] } : {}),
   };
 }

@@ -1,5 +1,6 @@
 // Single machine-readable source of truth for SDD Forge constants:
-// routing thresholds, static engineering doc templates, and tiered upstream skill catalogs.
+// routing thresholds, static engineering doc templates, tiered upstream skill catalogs,
+// native on-demand skills, and ADR-0006 prose budget guardrails.
 
 export const ROUTE_THRESHOLDS = Object.freeze({
   singleAxisMax: 3,
@@ -36,19 +37,35 @@ export const PLANNING_SKILLS = Object.freeze([
   'to-tickets',
 ]);
 
-// Optional standalone engineering tools (--with-extras): debugging, architecture deepening, and retro.
+// Optional standalone engineering tools (--with-extras): debugging, handoff, architecture deepening, and retro.
 export const EXTRA_SKILLS = Object.freeze([
   'diagnosing-bugs',
+  'handoff',
   'improve-codebase-architecture',
   'retro',
   'writing-for-agents',
 ]);
 
+// Minimal closed-loop auto-invoke surface (ADR-0007): only Dual Entry strips disable-model-invocation.
 export const AUTO_INVOKE_SKILLS = Object.freeze([
   'grill-with-docs',
-  'to-spec',
-  'to-tickets',
   'implement',
-  'retro',
-  'improve-codebase-architecture',
 ]);
+
+// Host-agnostic native on-demand tool skills in shared/skills/ (zero standing context tax).
+export const NATIVE_ON_DEMAND_SKILLS = Object.freeze([
+  'reframe',
+  'sharpen',
+  'create-verification',
+  'correct',
+  'no-prose',
+]);
+
+// Machine-readable ADR-0006 standing prose budget guardrails.
+export const PROSE_BUDGET = Object.freeze({
+  agentsMaxLines: 50,
+  agentsMaxBytes: 8192,
+  glossaryMaxLines: 80,
+  glossaryMaxBytes: 8192,
+  maxStandingRules: 40,
+});

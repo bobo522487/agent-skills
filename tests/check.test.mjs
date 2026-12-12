@@ -175,3 +175,43 @@ test('sdd-forge check reports unconfigured gate clearly and fails closed in --ci
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sdd-forge check --verify runs .sdd-forge.json#verify commands and reports unconfigured cleanly', async () => {
+  const dir = makeTempRepo();
+  try {
+    fs.writeFileSync(
+      path.join(dir, '.sdd-forge.json'),
+      JSON.stringify({
+        gate: [[process.execPath, '-e', 'process.exit(0)']],
+        verify: [[process.execPath, '-e', 'process.exit(0)']],
+      }),
+      'utf8'
+    );
+    const passVerify = await runCheck(dir, { verify: true });
+    assert.equal(passVerify.ok, true);
+    assert.equal(passVerify.verify.status, 'passed');
+    assert.match(formatCheckReport(passVerify), /实证验证：PASS/);
+
+    fs.writeFileSync(
+      path.join(dir, '.sdd-forge.json'),
+      JSON.stringify({
+        gate: [[process.execPath, '-e', 'process.exit(0)']],
+        verify: [[process.execPath, '-e', 'console.error("e2e failed"); process.exit(1)']],
+      }),
+      'utf8'
+    );
+    const failVerify = await runCheck(dir, { verify: true });
+    assert.equal(failVerify.ok, false);
+    assert.equal(failVerify.verify.decision, 'continue');
+    assert.match(formatCheckReport(failVerify), /实证验证：FAIL/);
+
+    const cli = path.join(REPO_ROOT, 'cli', 'index.mjs');
+    const cliFail = spawnSync(process.execPath, [cli, 'check', '--cwd', dir, '--verify'], {
+      encoding: 'utf8',
+    });
+    assert.equal(cliFail.status, 1);
+    assert.match(cliFail.stdout, /实证验证：FAIL/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

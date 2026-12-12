@@ -1,6 +1,6 @@
 {
   "name": "sdd-forge",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Kernel-decoupled SDD workflow for Antigravity, DeepSeek Harness (DSH), and Gemini: deterministic core, thin host adapters, physically read-only dual-axis review, and zero-dep CLI.",
   "type": "module",
   "bin": {
@@ -18,6 +18,7 @@
     "./core/change-packet": "./core/change-packet.mjs",
     "./core/review-scope": "./core/review-scope.mjs",
     "./core/stop-gate": "./core/stop-gate.mjs",
+    "./core/prose-audit": "./core/prose-audit.mjs",
     "./adapters/dsh": "./adapters/dsh/index.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
