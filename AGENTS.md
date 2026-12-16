@@ -1,6 +1,6 @@
 # sdd-forge (`agent-skills`)
 
-Zero-dependency Node.js (`>= 20.0.0`) ESM CLI and skills framework for Antigravity, DeepSeek Harness (DSH), Gemini, Claude, Cursor, and Codex.
+Zero-dependency Node.js (`>= 20.0.0`) ESM CLI and skills framework for Antigravity, DeepSeek Harness (DSH), Gemini, Claude, Cursor, Codex, and WorkBuddy.
 
 ## Commands
 - Install: none required (zero runtime dependencies, no build step)

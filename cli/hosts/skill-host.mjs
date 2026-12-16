@@ -123,15 +123,37 @@ export function createSkillHostAdapter({
   cliBin,
   envSkillsDir,
   envHomeDir,
+  candidateRelConfigDirs,
+  candidateRelSkillsDirs,
   defaultRelConfigDir,
   defaultRelSkillsDir,
   disallowMjs = false,
   transformSkillDir,
 }) {
+  const configDirs = Array.isArray(candidateRelConfigDirs) && candidateRelConfigDirs.length > 0
+    ? candidateRelConfigDirs
+    : Array.isArray(defaultRelConfigDir)
+      ? [defaultRelConfigDir]
+      : [];
+  const skillsDirs = Array.isArray(candidateRelSkillsDirs) && candidateRelSkillsDirs.length > 0
+    ? candidateRelSkillsDirs
+    : [defaultRelSkillsDir];
+
   function resolveSkillsRoot(env = process.env) {
     if (envSkillsDir && env?.[envSkillsDir]) return env[envSkillsDir];
     if (envHomeDir && env?.[envHomeDir]) return path.join(env[envHomeDir], 'skills');
     const home = resolveHostHome(env) || os.homedir();
+    if (skillsDirs.length > 1) {
+      for (const relSkills of skillsDirs) {
+        const candidate = path.join(home, ...relSkills);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+      for (let i = 0; i < configDirs.length; i += 1) {
+        if (fs.existsSync(path.join(home, ...configDirs[i]))) {
+          return path.join(home, ...(skillsDirs[i] || defaultRelSkillsDir));
+        }
+      }
+    }
     return path.join(home, ...defaultRelSkillsDir);
   }
 
@@ -144,10 +166,10 @@ export function createSkillHostAdapter({
       return { host: name, detected: true, reason: 'env-configured' };
     }
     const home = resolveHostHome(env);
-    if (home && fs.existsSync(path.join(home, ...defaultRelSkillsDir))) {
+    if (home && skillsDirs.some((rel) => fs.existsSync(path.join(home, ...rel)))) {
       return { host: name, detected: true, reason: 'skills-dir' };
     }
-    if (home && Array.isArray(defaultRelConfigDir) && fs.existsSync(path.join(home, ...defaultRelConfigDir))) {
+    if (home && configDirs.some((rel) => fs.existsSync(path.join(home, ...rel)))) {
       return { host: name, detected: true, reason: 'config-dir' };
     }
     if (cliBin && hasCommandOnPath(cliBin, env, platform)) {

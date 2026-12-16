@@ -7,6 +7,7 @@ import { codexAdapter } from './codex.mjs';
 import { cursorAdapter } from './cursor.mjs';
 import { dshAdapter } from './dsh.mjs';
 import { geminiAdapter } from './gemini.mjs';
+import { workbuddyAdapter } from './workbuddy.mjs';
 
 export const HOST_ADAPTERS = Object.freeze({
   antigravity: antigravityAdapter,
@@ -15,6 +16,7 @@ export const HOST_ADAPTERS = Object.freeze({
   claude: claudeAdapter,
   cursor: cursorAdapter,
   codex: codexAdapter,
+  workbuddy: workbuddyAdapter,
 });
 
 export const HOST_NAMES = Object.freeze(Object.keys(HOST_ADAPTERS));

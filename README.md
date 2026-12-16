@@ -14,7 +14,7 @@ npx github:bobo522487/agent-skills install
 npx github:bobo522487/agent-skills install --host antigravity
 npx github:bobo522487/agent-skills install --host dsh --profile web
 npx github:bobo522487/agent-skills install --host gemini
-npx github:bobo522487/agent-skills install --host claude   # 或 --host cursor / --host codex
+npx github:bobo522487/agent-skills install --host claude   # 或 --host cursor / --host codex / --host workbuddy
 npx github:bobo522487/agent-skills install --host all --init
 
 # 离线 / 内网环境：使用内置 5 核心技能兜底或指定本地上游镜像目录

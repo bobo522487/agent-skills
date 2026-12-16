@@ -10,6 +10,7 @@ import * as antigravityHostMod from '../cli/hosts/antigravity.mjs';
 import * as dshHostMod from '../cli/hosts/dsh.mjs';
 import * as claudeHostMod from '../cli/hosts/claude.mjs';
 import * as codexHostMod from '../cli/hosts/codex.mjs';
+import * as workbuddyHostMod from '../cli/hosts/workbuddy.mjs';
 import * as cursorHostMod from '../cli/hosts/cursor.mjs';
 import * as geminiHostMod from '../cli/hosts/gemini.mjs';
 const { antigravityAdapter } = antigravityHostMod;
@@ -143,7 +144,8 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
   assert.deepEqual(Object.keys(claudeHostMod), ['claudeAdapter']);
   assert.deepEqual(Object.keys(cursorHostMod), ['cursorAdapter']);
   assert.deepEqual(Object.keys(codexHostMod), ['codexAdapter']);
-  assert.equal(resolveSelectedHosts('all').length, 6);
+  assert.deepEqual(Object.keys(workbuddyHostMod), ['workbuddyAdapter']);
+  assert.equal(resolveSelectedHosts('all').length, 7);
   assert.throws(() => resolveSelectedHosts('unknown'), /Unsupported host/);
 
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-doc-'));

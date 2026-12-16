@@ -10,6 +10,7 @@ import { antigravityAdapter } from '../cli/hosts/antigravity.mjs';
 import { dshAdapter } from '../cli/hosts/dsh.mjs';
 import { claudeAdapter } from '../cli/hosts/claude.mjs';
 import { codexAdapter } from '../cli/hosts/codex.mjs';
+import { workbuddyAdapter } from '../cli/hosts/workbuddy.mjs';
 import { cursorAdapter } from '../cli/hosts/cursor.mjs';
 import { geminiAdapter } from '../cli/hosts/gemini.mjs';
 import * as hostRegistryMod from '../cli/hosts/index.mjs';
@@ -379,7 +380,7 @@ test('skill-host factory powers claude, cursor, and codex adapters with detect, 
   }
 });
 
-test('cli/hosts/index exposes unified host registry seam and all 6 host adapters return uniform doctor().healthy', () => {
+test('cli/hosts/index exposes unified host registry seam and all 7 host adapters return uniform doctor().healthy', () => {
   assert.deepEqual(Object.keys(hostRegistryMod).sort(), [
     'HOST_ADAPTERS',
     'HOST_NAMES',
@@ -394,6 +395,7 @@ test('cli/hosts/index exposes unified host registry seam and all 6 host adapters
     'claude',
     'cursor',
     'codex',
+    'workbuddy',
   ]);
 
   // Every registered host adapter returns a boolean healthy flag from doctor().
@@ -424,4 +426,70 @@ test('cli/hosts/index exposes unified host registry seam and all 6 host adapters
   assert.equal(parsed.hosts.length, 1);
   assert.equal(typeof parsed.hosts[0].healthy, 'boolean');
   assert.equal(parsed.healthy, parsed.hosts[0].healthy);
+});
+
+test('workbuddyAdapter resolves WORKBUDDY_SKILLS_DIR > WORKBUDDY_HOME > ~/.workbuddy-ai > ~/.workbuddy and closes full lifecycle', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-workbuddy-host-'));
+  try {
+    // 1. Empty home falls back to ~/.workbuddy/skills and detect() is false
+    const emptyHome = path.join(tmp, 'empty-home');
+    fs.mkdirSync(emptyHome, { recursive: true });
+    const emptyEnv = { PATH: '', HOME: emptyHome, USERPROFILE: emptyHome };
+    assert.deepEqual(workbuddyAdapter.detect(emptyEnv), { host: 'workbuddy', detected: false, reason: null });
+    assert.equal(workbuddyAdapter.install(REPO_ROOT, { dryRun: true, env: emptyEnv }).skillsRoot, path.join(emptyHome, '.workbuddy', 'skills'));
+
+    // 2. Domestic ~/.workbuddy detected and selected when ~/.workbuddy-ai is absent
+    const cnHome = path.join(tmp, 'cn-home');
+    fs.mkdirSync(path.join(cnHome, '.workbuddy'), { recursive: true });
+    const cnEnv = { PATH: '', HOME: cnHome, USERPROFILE: cnHome };
+    assert.deepEqual(workbuddyAdapter.detect(cnEnv), { host: 'workbuddy', detected: true, reason: 'config-dir' });
+    assert.equal(workbuddyAdapter.install(REPO_ROOT, { dryRun: true, env: cnEnv }).skillsRoot, path.join(cnHome, '.workbuddy', 'skills'));
+
+    // 3. When both ~/.workbuddy and ~/.workbuddy-ai exist, 5.7+/intl ~/.workbuddy-ai takes priority
+    const dualHome = path.join(tmp, 'dual-home');
+    fs.mkdirSync(path.join(dualHome, '.workbuddy'), { recursive: true });
+    fs.mkdirSync(path.join(dualHome, '.workbuddy-ai'), { recursive: true });
+    const dualEnv = { PATH: '', HOME: dualHome, USERPROFILE: dualHome };
+    assert.deepEqual(workbuddyAdapter.detect(dualEnv), { host: 'workbuddy', detected: true, reason: 'config-dir' });
+    const installed = workbuddyAdapter.install(REPO_ROOT, { env: dualEnv, skipUpstream: true });
+    assert.equal(installed.host, 'workbuddy');
+    assert.equal(installed.installed, true);
+    assert.equal(installed.skillsRoot, path.join(dualHome, '.workbuddy-ai', 'skills'));
+    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'sdd-forge', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'no-prose', 'SKILL.md')), true);
+    assert.equal(
+      hasFrontmatterKey(
+        fs.readFileSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'no-prose', 'SKILL.md'), 'utf8'),
+        'disable-model-invocation'
+      ),
+      true
+    );
+
+    // 4. doctor --fix repairs missing native skill and uninstall cleans up
+    fs.rmSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'no-prose', 'SKILL.md'));
+    assert.equal(workbuddyAdapter.doctor(dualEnv).nativeSkillsHealthy, false);
+    const fixed = workbuddyAdapter.doctor(dualEnv, { fix: true, repoRoot: REPO_ROOT });
+    assert.equal(fixed.skillInstalled, true);
+    assert.equal(fixed.nativeSkillsHealthy, true);
+
+    const removed = workbuddyAdapter.uninstall({ env: dualEnv });
+    assert.equal(removed.uninstalled, true);
+    assert.equal(removed.wasInstalled, true);
+    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'sdd-forge')), false);
+    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'no-prose')), false);
+
+    // 5. Explicit WORKBUDDY_HOME & WORKBUDDY_SKILLS_DIR override home auto-detection
+    const customHome = path.join(tmp, 'custom-wb-home');
+    assert.equal(
+      workbuddyAdapter.install(REPO_ROOT, { dryRun: true, env: { ...dualEnv, WORKBUDDY_HOME: customHome } }).skillsRoot,
+      path.join(customHome, 'skills')
+    );
+    const customSkills = path.join(tmp, 'custom-wb-skills');
+    assert.equal(
+      workbuddyAdapter.install(REPO_ROOT, { dryRun: true, env: { ...dualEnv, WORKBUDDY_HOME: customHome, WORKBUDDY_SKILLS_DIR: customSkills } }).skillsRoot,
+      customSkills
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
