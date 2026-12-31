@@ -4,13 +4,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { extractRepoPointers, RESERVED_SCRATCH_DIRS } from './lib/doc-pointers.mjs';
 import { auditProseBudget } from './prose-audit.mjs';
 import { auditActiveSpecs } from './spec-audit.mjs';
 
 const DEFAULT_STALE_DAYS = 14;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const RESERVED_SCRATCH_DIRS = new Set(['archive', 'issues']);
-const BACKTICK_RE = /`([^`\r\n]+)`/g;
 const REPO_POINTER_PREFIX_RE =
   /^(?:apps|packages|src|lib|core|cli|adapters|shared|scripts|tests|docs|locale|\.github)\//;
 const ADR_NUMBER_RE = /^(?:ADR-)?(\d{3,4})-/i;
@@ -47,30 +46,12 @@ function collectLivingDocFiles(repoRoot) {
   return files.sort();
 }
 
-function extractDocPointers(raw) {
-  const pointers = new Set();
-  BACKTICK_RE.lastIndex = 0;
-  let match;
-  while ((match = BACKTICK_RE.exec(raw)) !== null) {
-    const token = match[1].trim();
-    if (!token) continue;
-    if (/[\s*<>{}$|:#]/.test(token) || token.includes('...') || token.includes('://')) continue;
-    if (token.startsWith('/') || token.startsWith('-') || token.startsWith('.scratch')) continue;
-    const normalized = token.replace(/^\.\//, '').replace(/\/+$/, '');
-    if (!normalized || !normalized.includes('/')) continue;
-    if (REPO_POINTER_PREFIX_RE.test(`${normalized}/`)) {
-      pointers.add(normalized);
-    }
-  }
-  return [...pointers];
-}
-
 function scanDocPointers(repoRoot) {
   const brokenPointers = [];
   const docFiles = collectLivingDocFiles(repoRoot);
   for (const rel of docFiles) {
     const raw = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
-    for (const target of extractDocPointers(raw)) {
+    for (const target of extractRepoPointers(raw, { prefixRe: REPO_POINTER_PREFIX_RE })) {
       if (!fs.existsSync(path.join(repoRoot, target))) {
         brokenPointers.push({
           code: 'broken-doc-pointer',

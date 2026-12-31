@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { NATIVE_ON_DEMAND_SKILLS, PROSE_BUDGET } from './contract.mjs';
+import { extractRepoPointers } from './lib/doc-pointers.mjs';
 import { getFrontmatterField } from './lib/frontmatter.mjs';
 
 const REPO_PREFIX_RE = /^(?:core|cli|adapters|shared|scripts|tests|docs|locale)\//;
@@ -24,7 +25,6 @@ const DISTRIBUTED_TEMPLATE_POINTERS = new Set([
   'AGENTS.md',
   'CLAUDE.md',
 ]);
-const BACKTICK_RE = /`([^`\r\n]+)`/g;
 const RULE_LINE_RE = /^\s*(?:[-*]|\d+\.)\s+/;
 
 function countLines(raw) {
@@ -38,28 +38,6 @@ function countStandingRules(raw) {
     if (RULE_LINE_RE.test(line)) count += 1;
   }
   return count;
-}
-
-function extractRepoPointers(raw, { skipDistributedTemplates = false } = {}) {
-  const pointers = new Set();
-  BACKTICK_RE.lastIndex = 0;
-  let match;
-  while ((match = BACKTICK_RE.exec(raw)) !== null) {
-    const token = match[1].trim();
-    if (!token) continue;
-    if (/[\s*<>{}$|:#]/.test(token) || token.includes('...') || token.includes('://')) continue;
-    if (token.startsWith('/') || token.startsWith('-') || token.startsWith('.scratch')) continue;
-
-    const normalized = token.replace(/^\.\//, '').replace(/\/+$/, '');
-    if (!normalized) continue;
-    if (skipDistributedTemplates && DISTRIBUTED_TEMPLATE_POINTERS.has(normalized)) continue;
-
-    const isRepoPath = REPO_PREFIX_RE.test(`${normalized}/`) && normalized.includes('/');
-    if (isRepoPath || KNOWN_ROOT_FILES.has(normalized)) {
-      pointers.add(normalized);
-    }
-  }
-  return [...pointers];
 }
 
 /**
@@ -163,8 +141,13 @@ export function auditProseBudget(repoRoot, { mode, budget = PROSE_BUDGET } = {})
     return raw;
   };
 
-  const checkPointers = (rel, raw, opts) => {
-    for (const target of extractRepoPointers(raw, opts)) {
+  const checkPointers = (rel, raw, { skipDistributedTemplates = false } = {}) => {
+    const pointers = extractRepoPointers(raw, {
+      prefixRe: REPO_PREFIX_RE,
+      knownRootFiles: KNOWN_ROOT_FILES,
+      skipSet: skipDistributedTemplates ? DISTRIBUTED_TEMPLATE_POINTERS : null,
+    });
+    for (const target of pointers) {
       const targetAbs = path.join(repoRoot, target);
       if (!fs.existsSync(targetAbs)) {
         violations.push({

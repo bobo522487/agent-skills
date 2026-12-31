@@ -42,10 +42,7 @@
 `/browser` 截图与快照留在独立子代理上下文；回到主编码会话仅允许 `文件:行号 | 选择器 | 修复点` 纯文本表。
 
 ## 极简人类界面 / 双入口（Minimal Human Interface / Dual Entry）
-用户只需掌握极小微调与 `/grill-with-docs`（对齐业务边界与异常四态）→ `/implement`（开工后执行内部决策树）双入口（或 `/sdd` 自动路由），人工确认仅保留「开工」闸门。
-
-## 自动决策树（Automatic Decision Tree）
-`/implement` 内部按 D1 规模/契约、D2 审查路由、D3 异常/UI 收尾三段自动选择技能与代理。
+用户只需掌握极小微调与 `/grill-with-docs` → `/implement` 双入口（或 `/sdd` 自动路由），人工确认仅保留「开工」闸门；`/implement` 内部按自动决策树选择技能与代理。
 
 ## 异常四态（Four Exceptional States）
 拷问阶段必须确认的业务异常分支与前端 Loading / Empty / Error / Normal 四态，确认后写入 `GLOSSARY.md` / `docs/adr/`。
@@ -54,10 +51,7 @@
 恰好 1 文件、≤1 hunk、不改契约/行为、不碰高危路径的改动；直接改完跑局部快测，不启动流程技能。
 
 ## 发布真源（Release Source of Truth）
-以 SemVer Git Tag 与 GitHub Release 作为面向存量用户的唯一正式发布版本。
-
-## 非阻塞更新提示（Non-Blocking Update Notice）
-会话启动时仅读本地缓存提示新版本、绝不阻塞启动且绝不静默改写本地文件的通知机制。
+以 SemVer Git Tag 与 GitHub Release 作为面向存量用户的唯一正式发布版本；会话启动时仅读本地缓存做非阻塞更新提示。
 
 ## 单一真源（Single Source of Truth）
 同一规则或事实只允许一处完整表述，其余仅留指针。本仓真源：协议=`shared/rules/AGENTS.md`、审查路由=`shared/skills/review-router/SKILL.md`、常量=`core/contract.mjs`、复杂度=`core/review-scope.mjs`、钩子=`adapters/antigravity/hooks.json`（DSH 见 `adapters/dsh/index.mjs`）、发布=`adapters/antigravity/.antigravity-plugin/plugin.json`、决策=`docs/adr/`。
@@ -68,11 +62,11 @@
 ## 常驻规则预算（Resident Rule Budget）
 常驻上下文硬上限：`shared/rules/AGENTS.md` ≤ 50 行 / ≤ 8 KiB，`GLOSSARY.md` ≤ 80 行 / ≤ 8 KiB，常驻规则 ≤ 40 条（见 `docs/adr/0006-rule-layering-and-single-source.md` 与 `core/prose-audit.mjs`）。
 
-## 约束倒金字塔（Constraint Inverted Pyramid）
-纠错后沉淀工程约束的严格优先级：架构设计 > 静态类型 > Lint/静态检查 > 自动化测试 > 自然语言文档；禁止跳过前四层直接堆砌文档。_Avoid_: 纠错规则、防错清单
-
-## 文档负债（Prose Debt）
-可由代码结构、静态类型、Lint 或自动化测试保证，却仍滞留在 `AGENTS.md`、规范文档或技能正文中的冗余或过时自然语言表述。_Avoid_: 冗余文档、无效提示词
+## 约束倒金字塔与文档负债（Constraint Inverted Pyramid & Prose Debt）
+纠错沉淀严格遵循：架构设计 > 静态类型 > Lint/静态检查 > 自动化测试 > 自然语言文档；可由前四层保证却滞留文档中的冗余规则称为文档负债。_Avoid_: 纠错规则、无效提示词
 
 ## 变更包（Change Packet）
-位于 `.scratch/` 的轻量 L1 变更载体（`spec.md` + `tasks.md`），用于跨会话保持验收边界与进度；交付后经 `sdd-forge change archive` 归档（见 `core/change-packet.mjs`）。
+位于 `.scratch/` 的临时 L1 变更载体（`spec.md` + `tasks.md`），用于跨会话保持验收边界与进度；交付后经 `sdd-forge change archive` 归档（见 `core/change-packet.mjs`）。
+
+## 活体规格（Living Spec）
+位于目标仓 `docs/specs/<domain>.md` 的长期主规格文档，与代码共同演进；变更包声明 `spec_target` 后，归档前必须同步更新对应活体规格（见 `core/change-packet.mjs` 与 `core/repo-audit.mjs`）。

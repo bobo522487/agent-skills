@@ -8,12 +8,14 @@ import { fileURLToPath } from 'node:url';
 import * as envProbeMod from '../cli/hosts/env-probe.mjs';
 import { antigravityAdapter } from '../cli/hosts/antigravity.mjs';
 import { dshAdapter } from '../cli/hosts/dsh.mjs';
-import { claudeAdapter } from '../cli/hosts/claude.mjs';
-import { codexAdapter } from '../cli/hosts/codex.mjs';
-import { workbuddyAdapter } from '../cli/hosts/workbuddy.mjs';
-import { cursorAdapter } from '../cli/hosts/cursor.mjs';
 import { geminiAdapter } from '../cli/hosts/gemini.mjs';
 import * as hostRegistryMod from '../cli/hosts/index.mjs';
+const {
+  claude: claudeAdapter,
+  codex: codexAdapter,
+  workbuddy: workbuddyAdapter,
+  cursor: cursorAdapter,
+} = hostRegistryMod.HOST_ADAPTERS;
 import * as skillHostMod from '../cli/hosts/skill-host.mjs';
 import { CliUsageError, detectAvailableHosts, parseCliArgs } from '../cli/index.mjs';
 import { auditUpstreamSkills } from '../cli/upstream-skills.mjs';

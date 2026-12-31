@@ -1,40 +1,27 @@
 ---
 name: sdd
-description: 统一自然语言开发入口（/sdd <需求>）：按改动规模与风险自动分流极小微调、/grill-with-docs 对抗盘问或 /implement 原地 TDD，并在收尾时自动执行 review-router 与门禁验证。
+description: 统一自然语言开发入口（/sdd <需求>）：读取设计原则与量化目标，按风险三档分流，并由物理门禁与实证验证收尾。
 ---
 
 # SDD Unified Router
 
-根据用户自然语言描述自动选择最小必要研发路径，减少每次任务前的路由决策负担。
+只保留**人类意图对齐 + 机械门禁闭环**，不展开模型已能自主推导的细碎流程步骤。
 
-## 1. 工作区与上下文预检（按需读取，不阻塞）
+## 1. 上下文预检（按需读取）
 
-- 若仓库存在 `docs/architecture.md` 或 `GLOSSARY.md`，先按需读取；若存在 `.scratch/handoff.md`，先读取以恢复上一会话的当前进度与阻塞点。
-- 若目标 Git 仓库尚未初始化工程文档且当前属于非微调任务，提示或执行 `sdd-forge init` 补齐文档模板与 `.sdd-forge.json` 门禁。
-- 面对陌生技术领域或需要跳出局部微调时，按需先调用 `/reframe`（提炼领域专家术语重构需求）或 `/sharpen`（4 维度专家审视与数量级目标）。
+- 读 `docs/constitution.md`（设计原则与量化阈值）、`docs/architecture.md`、`GLOSSARY.md`；若存在 `.scratch/handoff.md`，先续接进度。
+- 非微调任务且尚未初始化时，运行 `sdd-forge init` 补齐文档契约与 `.sdd-forge.json`。
+- 陌生领域或需要跳出局部优化时，按需调用 `/reframe` 或 `/sharpen`。
 
-## 2. 按风险与边界自动分流（三选一）
+## 2. 风险三档分流
 
-1. **极小微调（Direct Edit）**：
-   - 满足全部条件：恰好 1 个文件、≤1 hunk、不改变外部契约或行为、不触碰高危路径（`db-migration`、`auth`、`api-contract`、`secrets`、`ci-config`）。
-   - 动作：直接修改并运行局部测试验证，不展开重型规划链。
-2. **明确低风险需求（Direct TDD → `/implement`）**：
-   - 满足全部条件：业务边界与异常四态已经明确，且不涉及状态机迁移、并发竞态、高危路径或跨模块契约变更。
-   - 动作：
-     - **第 0 步（轻量复述对齐）**：开工前用 3–5 句复述目标、拟采用技术路线与不改动边界；仅当发现明显歧义或高权限方案时停顿确认，否则直接推进。
-     - 直接按 TDD 推进实现（若当前改动涉及 `>3` 个文件或跨模块且已安装 `--with-planning`，按需先经 `to-spec` → `to-tickets` 拆票）。
-3. **复杂 / 高危 / 边界未明需求（`/grill-with-docs` → 单一人工闸门 → `/implement`）**：
-   - 触发条件：涉及状态机迁移、并发竞态、高危路径、跨模块契约变更，或业务边界/异常四态尚不明确。
-   - 动作：先执行 `/grill-with-docs` 对抗式盘问（只问业务规则与异常四态，技术事实自己查；结论沉淀回 `GLOSSARY.md` / `docs/adr/`），在用户明确确认「开工 / 可以」前**不写实现代码**。
-   - 可选外部记忆：跨会话或中大型改动可用 `sdd-forge change new <name> [--bugfix]` 在 `.scratch/<name>/` 落盘 `spec.md` 与 `tasks.md`，交付后执行 `sdd-forge change archive <name>` 归档并核对回写 L0 文档。
+1. **极小微调（Direct Edit）**：恰好 1 文件、≤1 hunk、不改契约、不碰高危路径（`db-migration`、`auth`、`api-contract`、`secrets`、`ci-config`）→ 直接修改并跑局部测试。
+2. **明确低风险（轻量对齐 → `/implement`）**：边界与异常四态已明确，无高危或跨模块契约变更 → 用 3–5 句复述目标、路线与非目标，无歧义直接按 TDD 推进。
+3. **复杂 / 高危 / 边界未明（`/grill-with-docs` → 单一开工闸门 → `/implement`）**：先盘问业务规则与异常四态，将结论沉淀到 `GLOSSARY.md` / `docs/adr/`，获明确确认后再编码；跨会话或中大型改动使用 `sdd-forge change new <name> [--bugfix]` 落盘变更包，交付后 `sdd-forge change archive <name>` 同步活体规格与 L0 文档。
 
-## 3. 收尾与物理门禁
+## 3. 机械门禁与实证收尾
 
-- 实现完成后运行确定性范围评分与 diff 收集（若已注入脚本路径则直接调用）：
-  ```bash
-  node ./core/review-scope.mjs --with-diff
-  ```
-- 按 `review-router` 分派物理只读单轴/双轴审查（高危变更必须给出 `L1–L5` 唯一安全事实证明）；若项目缺少 `L4/L5` 实证验证流程，可按需运行 `/create-verification` 生成并配合 `sdd-forge check --verify` 执行。
-- 通过 `Stop` 钩子或 `sdd-forge check` 执行 `.sdd-forge.json` / `package.json` 门禁校验；若同一问题返修满 2 轮仍失败，立即停止盲修并推翻前 2 轮共享的隐含前提。
-- 前端 UI 变更由内置 `browser` 子代理（`/browser`）实测，仅返回 `文件:行号 | 选择器 | 修复点` 纯文本表，严禁将截图或快照带回主会话。
-- 审查 PASS 且出现过返修时，优先按 `/correct`（约束倒金字塔：架构 → 类型 → Lint → 测试 → 文档）升级确定性约束，定期用 `/no-prose` 清理文档负债；已安装 `--with-extras` 时可按需触发 `/retro`。
+- 运行 `node ./core/review-scope.mjs --with-diff` 并按 `review-router` 分派物理只读审查（高危变更须给出 `L1–L5` 安全事实证明）；缺少实证链路时用 `/create-verification` 补齐并运行 `sdd-forge check --verify`。
+- 通过 `Stop` 钩子或 `sdd-forge check` 执行 `.sdd-forge.json` 全局与 `scopedGates` 门禁；同一问题连续 2 轮拦截失败时立即停止盲修并推翻前 2 轮共享前提。
+- 前端 UI 变更由 `/browser` 实测，仅回传 `文件:行号 | 选择器 | 修复点` 纯文本表。
+- 出现返修时用 `/correct` 按约束倒金字塔下沉为确定性检查，定期用 `sdd-forge audit` 与 `/no-prose` 清理文档漂移与负债。
