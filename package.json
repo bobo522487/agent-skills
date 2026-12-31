@@ -19,6 +19,8 @@
     "./core/review-scope": "./core/review-scope.mjs",
     "./core/stop-gate": "./core/stop-gate.mjs",
     "./core/prose-audit": "./core/prose-audit.mjs",
+    "./core/spec-audit": "./core/spec-audit.mjs",
+    "./core/repo-audit": "./core/repo-audit.mjs",
     "./adapters/dsh": "./adapters/dsh/index.mjs",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"

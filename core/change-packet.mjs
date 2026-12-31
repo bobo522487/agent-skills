@@ -1,9 +1,11 @@
 // Deterministic L1/L2 Change Packet lifecycle (.scratch/<name>/ -> .scratch/archive/<date>-<name>/):
-// creates minimal feature/bugfix specs & resumable tasks, reports active status, and archives fail-closed.
+// creates minimal EARS+GWT feature/bugfix specs & resumable tasks (with .sdd-forge/templates/ override),
+// reports active status, and archives fail-closed with Spec-Anchored target_spec verification.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { requireRepoRoot } from './lib/git-status.mjs';
+import { getFrontmatterField } from './lib/frontmatter.mjs';
+import { readWorkingTreeSnapshot, requireRepoRoot } from './lib/git-status.mjs';
 
 const VALID_CHANGE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
 const RESERVED_NAMES = new Set(['archive', 'issues']);
@@ -22,15 +24,42 @@ function assertValidChangeName(name) {
   }
 }
 
+function stripWrappingQuotes(value) {
+  if (!value) return '';
+  const trimmed = value.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function loadCustomTemplate(repoRoot, filename, name) {
+  const customPath = path.join(repoRoot, '.sdd-forge', 'templates', filename);
+  try {
+    if (fs.statSync(customPath).isFile()) {
+      return fs.readFileSync(customPath, 'utf8').replaceAll('{{name}}', name);
+    }
+  } catch {
+    // fallback to built-in template
+  }
+  return null;
+}
+
 function buildFeatureSpec(name) {
   return (
+    '---\n' +
+    'spec_target: ""\n' +
+    '---\n\n' +
     `# Change Spec: ${name}\n\n` +
     '## 1. 背景、目标与范围（Why & Scope）\n' +
     '- 目标：REPLACE_ME\n' +
     '- 范围内（In-Scope）：REPLACE_ME\n' +
     '- 明确非目标（Out-of-Scope）：REPLACE_ME\n\n' +
-    '## 2. 可追踪需求与验收场景（FR + GIVEN / WHEN / THEN）\n' +
-    '- **FR-001**：REPLACE_ME\n' +
+    '## 2. 可追踪需求与验收场景（FR + EARS + GIVEN / WHEN / THEN）\n' +
+    '- **FR-001**：WHEN REPLACE_ME, THE SYSTEM SHALL REPLACE_ME\n' +
     '  - GIVEN REPLACE_ME\n' +
     '  - WHEN REPLACE_ME\n' +
     '  - THEN REPLACE_ME\n\n' +
@@ -156,9 +185,15 @@ export async function createChangePacket(cwd, name, { bugfix = false } = {}) {
 
   const specFile = path.join(dir, 'spec.md');
   const tasksFile = path.join(dir, 'tasks.md');
+  const specContent =
+    loadCustomTemplate(repoRoot, bugfix ? 'bugfix-spec.md' : 'feature-spec.md', name) ||
+    (bugfix ? buildBugfixSpec(name) : buildFeatureSpec(name));
+  const tasksContent =
+    loadCustomTemplate(repoRoot, 'tasks.md', name) || buildTasksTemplate(name);
+
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(specFile, bugfix ? buildBugfixSpec(name) : buildFeatureSpec(name), 'utf8');
-  fs.writeFileSync(tasksFile, buildTasksTemplate(name), 'utf8');
+  fs.writeFileSync(specFile, specContent, 'utf8');
+  fs.writeFileSync(tasksFile, tasksContent, 'utf8');
 
   return {
     ok: true,
@@ -206,7 +241,44 @@ export async function listChangePackets(cwd) {
   return { ok: true, repoRoot, changes };
 }
 
-export async function archiveChangePacket(cwd, name, { force = false, now = new Date() } = {}) {
+async function verifyTargetSpecAnchored(repoRoot, specFile) {
+  if (!fs.existsSync(specFile)) return { ok: true, targetSpec: null };
+  const raw = fs.readFileSync(specFile, 'utf8');
+  const targetSpec = stripWrappingQuotes(getFrontmatterField(raw, 'spec_target')).replace(/\\/g, '/');
+  if (!targetSpec || targetSpec === 'REPLACE_ME') {
+    return { ok: true, targetSpec: null };
+  }
+
+  const targetAbs = path.join(repoRoot, targetSpec);
+  if (!fs.existsSync(targetAbs)) {
+    return {
+      ok: false,
+      reason: 'missing-target-spec',
+      targetSpec,
+      message: `Declared spec_target "${targetSpec}" does not exist. Create/update it or pass --allow-stale-spec.`,
+    };
+  }
+
+  const snapshot = await readWorkingTreeSnapshot(repoRoot, { timeoutMs: 3000 });
+  const touched =
+    snapshot.ok &&
+    snapshot.entries.some((e) => e.file === targetSpec || e.origFile === targetSpec);
+  if (!touched) {
+    return {
+      ok: false,
+      reason: 'stale-target-spec',
+      targetSpec,
+      message: `Declared spec_target "${targetSpec}" has no pending edits in working tree. Sync the living spec before archiving or pass --allow-stale-spec.`,
+    };
+  }
+  return { ok: true, targetSpec };
+}
+
+export async function archiveChangePacket(
+  cwd,
+  name,
+  { force = false, allowStaleSpec = false, now = new Date() } = {}
+) {
   assertValidChangeName(name);
   const repoRoot = await requireRepoRoot(cwd, 'change');
   const srcDir = path.join(repoRoot, '.scratch', name);
@@ -227,6 +299,23 @@ export async function archiveChangePacket(cwd, name, { force = false, now = new 
     };
   }
 
+  const specFile = path.join(srcDir, 'spec.md');
+  let targetSpec = null;
+  if (!force && !allowStaleSpec) {
+    const anchor = await verifyTargetSpecAnchored(repoRoot, specFile);
+    if (!anchor.ok) {
+      return {
+        ok: false,
+        repoRoot,
+        name,
+        reason: anchor.reason,
+        targetSpec: anchor.targetSpec,
+        message: anchor.message,
+      };
+    }
+    targetSpec = anchor.targetSpec;
+  }
+
   const archiveRoot = path.join(repoRoot, '.scratch', 'archive');
   fs.mkdirSync(archiveRoot, { recursive: true });
   const datePrefix = now.toISOString().slice(0, 10);
@@ -243,6 +332,7 @@ export async function archiveChangePacket(cwd, name, { force = false, now = new 
     repoRoot,
     name,
     archivedDir: targetDir,
+    ...(targetSpec ? { targetSpec } : {}),
     forced: Boolean(force && parsed.pending > 0),
     reconcileChecklist: [...RECONCILE_CHECKLIST],
   };
