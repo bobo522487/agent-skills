@@ -110,7 +110,7 @@ test('sdd-forge change CLI supports new, status, archive, and rejects invalid us
   try {
     const rNew = spawnSync(
       process.execPath,
-      [CLI_PATH, 'change', 'new', 'cli-smoke', '--bugfix', '--cwd', dir],
+      [CLI_PATH, 'change', 'new', 'cli-smoke', '--bugfix', '--cwd', dir, '--json'],
       { encoding: 'utf8' }
     );
     assert.equal(rNew.status, 0, rNew.stderr);
@@ -120,7 +120,7 @@ test('sdd-forge change CLI supports new, status, archive, and rejects invalid us
 
     const rStatus = spawnSync(
       process.execPath,
-      [CLI_PATH, 'change', 'status', '--cwd', dir],
+      [CLI_PATH, 'change', 'status', '--cwd', dir, '--json'],
       { encoding: 'utf8' }
     );
     assert.equal(rStatus.status, 0, rStatus.stderr);
@@ -136,7 +136,7 @@ test('sdd-forge change CLI supports new, status, archive, and rejects invalid us
 
     const rForced = spawnSync(
       process.execPath,
-      [CLI_PATH, 'change', 'archive', 'cli-smoke', '--force', '--cwd', dir],
+      [CLI_PATH, 'change', 'archive', 'cli-smoke', '--force', '--cwd', dir, '--json'],
       { encoding: 'utf8' }
     );
     assert.equal(rForced.status, 0, rForced.stderr);

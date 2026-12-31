@@ -1,5 +1,7 @@
 # ADR-0004：发布真源与幂等更新机制
 
+> **修订说明**：本文关于会话启动本地缓存与后台刷新更新提示的机制已被 [ADR-0009](./0009-cli-lifecycle-ux-and-release-automation.md) 取代；当前实现为无状态按需检查（`sdd update` / `sdd doctor --check-update`）。
+
 - **日期**：2026-11-28
 - **状态**：Accepted
 

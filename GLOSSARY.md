@@ -12,7 +12,7 @@
 位于 `adapters/` 与 `cli/hosts/` 的薄翻译层，将内核输出映射为宿主协议并承接宿主路径、加速层探测与状态存储。
 
 ## 静态工程文档契约（Static Engineering Doc Contract）
-`sdd-forge init` 向目标仓投射 3 份核心模板并幂等维护 `AGENTS.md`/`CLAUDE.md` 的 `<!-- sdd-forge:start/end -->` 托管块；业务仓 `GLOSSARY.md` 与 `docs/adr/` 由 `/grill-with-docs` 懒创建（见 `core/doc-contract.mjs`）。
+`sdd init` 向目标仓投射 3 份核心模板并幂等维护 `AGENTS.md`/`CLAUDE.md` 的 `<!-- sdd-forge:start/end -->` 托管块；业务仓 `GLOSSARY.md` 与 `docs/adr/` 由 `/grill-with-docs` 懒创建（见 `core/doc-contract.mjs`）。
 
 ## 宿主原语（Host Primitive）
 宿主运行时提供的原生调度、浏览器实测与会话管理原语（如 `/browser`、`/rewind`、`/compact` 或 DSH `ctx.subagents`），不拥有仓库业务产物。
@@ -51,7 +51,7 @@
 恰好 1 文件、≤1 hunk、不改契约/行为、不碰高危路径的改动；直接改完跑局部快测，不启动流程技能。
 
 ## 发布真源（Release Source of Truth）
-以 SemVer Git Tag 与 GitHub Release 作为面向存量用户的唯一正式发布版本；会话启动时仅读本地缓存做非阻塞更新提示。
+以 SemVer Git Tag 与 GitHub Release 作为唯一正式发布版本；更新检查采用无状态按需触发（`sdd update` / `sdd doctor --check-update`），零后台进程与本地缓存（见 `cli/update-check.mjs` 与 `docs/adr/0009-cli-lifecycle-ux-and-release-automation.md`）。
 
 ## 单一真源（Single Source of Truth）
 同一规则或事实只允许一处完整表述，其余仅留指针。本仓真源：协议=`shared/rules/AGENTS.md`、审查路由=`shared/skills/review-router/SKILL.md`、常量=`core/contract.mjs`、复杂度=`core/review-scope.mjs`、钩子=`adapters/antigravity/hooks.json`（DSH 见 `adapters/dsh/index.mjs`）、发布=`adapters/antigravity/.antigravity-plugin/plugin.json`、决策=`docs/adr/`。
@@ -66,7 +66,7 @@
 纠错沉淀严格遵循：架构设计 > 静态类型 > Lint/静态检查 > 自动化测试 > 自然语言文档；可由前四层保证却滞留文档中的冗余规则称为文档负债。_Avoid_: 纠错规则、无效提示词
 
 ## 变更包（Change Packet）
-位于 `.scratch/` 的临时 L1 变更载体（`spec.md` + `tasks.md`），用于跨会话保持验收边界与进度；交付后经 `sdd-forge change archive` 归档（见 `core/change-packet.mjs`）。
+位于 `.scratch/` 的临时 L1 变更载体（`spec.md` + `tasks.md`），用于跨会话保持验收边界与进度；交付后经 `sdd change archive` 归档（见 `core/change-packet.mjs`）。
 
 ## 活体规格（Living Spec）
 位于目标仓 `docs/specs/<domain>.md` 的长期主规格文档，与代码共同演进；变更包声明 `spec_target` 后，归档前必须同步更新对应活体规格（见 `core/change-packet.mjs` 与 `core/repo-audit.mjs`）。

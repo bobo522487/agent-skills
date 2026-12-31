@@ -220,7 +220,7 @@ test('cli runs when invoked through a symlinked bin entry', () => {
     const link = path.join(tmp, 'sdd-forge');
     fs.symlinkSync(real, link);
 
-    const viaLink = spawnSync(process.execPath, [link, 'install', '--host', 'antigravity', '--dry-run'], {
+    const viaLink = spawnSync(process.execPath, [link, 'install', '--host', 'antigravity', '--dry-run', '--json'], {
       encoding: 'utf8',
       env: { ...process.env, SDD_FORGE_NO_UPDATE_CHECK: '1' },
     });
@@ -231,7 +231,7 @@ test('cli runs when invoked through a symlinked bin entry', () => {
     assert.equal(parsed.results[0].dryRun, true);
     assert.equal('bundleDir' in parsed.results[0], false);
 
-    const viaReal = spawnSync(process.execPath, [real, 'install', '--host', 'antigravity', '--dry-run'], {
+    const viaReal = spawnSync(process.execPath, [real, 'install', '--host', 'antigravity', '--dry-run', '--json'], {
       encoding: 'utf8',
       env: { ...process.env, SDD_FORGE_NO_UPDATE_CHECK: '1' },
     });
@@ -250,7 +250,7 @@ test('CLI honors --host=antigravity in doctor, supports --help/--version, and re
 
   const doc = spawnSync(
     process.execPath,
-    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host=antigravity'],
+    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host=antigravity', '--json'],
     { encoding: 'utf8' }
   );
   assert.equal(doc.status, 0, doc.stderr);

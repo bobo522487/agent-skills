@@ -1,4 +1,4 @@
-// Opt-in CLI release update check (invoked via `sdd-forge doctor --check-update`).
+// Opt-in CLI release update check (invoked via `sdd update` / `sdd doctor --check-update`).
 // Stateless, zero temp cache files, zero background child processes, strict fail-open timeout.
 
 const DEFAULT_REPO = 'bobo522487/agent-skills';
@@ -46,9 +46,14 @@ export function isNewerStableVersion(latest, current) {
   return Boolean(local.prerelease);
 }
 
+function buildUpgradeCommand(latest, repo = DEFAULT_REPO) {
+  const ref = typeof latest === 'string' && latest.trim() ? `#${latest.trim()}` : '';
+  return `npx --yes github:${repo}${ref} install`;
+}
+
 function formatUpdateNotice(latest, currentVersion, repo = DEFAULT_REPO) {
   const currentLabel = String(currentVersion).trim().replace(/^v/i, '');
-  return `[SDD Forge] 发现新版本 ${latest}（当前 v${currentLabel}），运行 npx github:${repo} install 升级。`;
+  return `[SDD] 发现新版本 ${latest}（当前 v${currentLabel}），运行 ${buildUpgradeCommand(latest, repo)} 升级。`;
 }
 
 async function fetchReleaseJson(fetchImpl, url, headers, timeoutMs) {
@@ -102,6 +107,7 @@ export async function checkForUpdate({
       hasUpdate: false,
       repo: effectiveRepo || DEFAULT_REPO,
       notice: '',
+      upgradeCommand: null,
       error: null,
     };
   }
@@ -115,6 +121,7 @@ export async function checkForUpdate({
       hasUpdate: false,
       repo: '',
       notice: '',
+      upgradeCommand: null,
       error: 'Invalid repository slug',
     };
   }
@@ -128,6 +135,7 @@ export async function checkForUpdate({
       hasUpdate: false,
       repo: effectiveRepo,
       notice: '',
+      upgradeCommand: null,
       error: 'Fetch API unavailable',
     };
   }
@@ -157,10 +165,12 @@ export async function checkForUpdate({
         hasUpdate: false,
         repo: effectiveRepo,
         notice: '',
+        upgradeCommand: null,
         error: 'Release payload missing tag_name',
       };
     }
     const hasUpdate = Boolean(current && isNewerStableVersion(latest, current));
+    const upgradeCommand = hasUpdate ? buildUpgradeCommand(latest, effectiveRepo) : null;
     const notice = hasUpdate ? formatUpdateNotice(latest, current, effectiveRepo) : '';
     return {
       checked: true,
@@ -170,6 +180,7 @@ export async function checkForUpdate({
       hasUpdate,
       repo: effectiveRepo,
       notice,
+      upgradeCommand,
       error: null,
     };
   } catch (err) {
@@ -181,6 +192,7 @@ export async function checkForUpdate({
       hasUpdate: false,
       repo: effectiveRepo,
       notice: '',
+      upgradeCommand: null,
       error: err?.message || 'Update check failed',
     };
   }

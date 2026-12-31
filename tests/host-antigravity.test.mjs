@@ -81,6 +81,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
     assert.throws(
       () =>
         antigravityAdapter.install(REPO_ROOT, {
+          strictUpstream: true,
           env: { GEMINI_HOME: gemHome },
           spawn: (cmd, args) => {
             upstreamFailCalls.push({ cmd, args });
@@ -98,6 +99,7 @@ test('installAntigravityHost validates before mutating upstream skills, aborts o
     assert.throws(
       () =>
         antigravityAdapter.install(REPO_ROOT, {
+          strictUpstream: true,
           env: { GEMINI_HOME: gemHome },
           spawn: (cmd, args) => {
             upstreamTimeoutCalls.push({ cmd, args });

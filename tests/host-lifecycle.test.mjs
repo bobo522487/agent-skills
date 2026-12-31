@@ -84,7 +84,7 @@ test('detectAvailableHosts isolates env, detects configured hosts, and powers ze
     // Subprocess zero-arg `sdd-forge install --dry-run` auto-detects gemini only.
     const autoDry = spawnSync(
       process.execPath,
-      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'install', '--dry-run'],
+      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'install', '--dry-run', '--json'],
       {
         encoding: 'utf8',
         env: {
@@ -221,7 +221,7 @@ test('uninstall works across all 3 host adapters and CLI enforces strict uninsta
     // 4. Zero-arg CLI uninstall when nothing is detected returns clean idempotent ok:true.
     const cliUninstallNoop = spawnSync(
       process.execPath,
-      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'uninstall'],
+      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'uninstall', '--json'],
       {
         encoding: 'utf8',
         env: {
@@ -313,7 +313,7 @@ test('doctor --fix repairs unpatched upstream skills and broken Gemini bundle of
     );
     const cliFix = spawnSync(
       process.execPath,
-      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'gemini', '--fix'],
+      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'gemini', '--fix', '--json'],
       { encoding: 'utf8', env: { ...process.env, GEMINI_SKILLS_DIR: gemSkills } }
     );
     assert.equal(cliFix.status, 0, cliFix.stderr);
@@ -419,7 +419,7 @@ test('cli/hosts/index exposes unified host registry seam and all 7 host adapters
   // CLI doctor report includes aggregate top-level healthy boolean and keeps exit 0
   const docCli = spawnSync(
     process.execPath,
-    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'antigravity'],
+    [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'antigravity', '--json'],
     { encoding: 'utf8', env: { PATH: '', HOME: os.tmpdir(), USERPROFILE: os.tmpdir() } }
   );
   assert.equal(docCli.status, 0, docCli.stderr);

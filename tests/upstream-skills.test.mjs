@@ -536,7 +536,7 @@ test('offline fallback installs all 5 CORE_SKILLS with zero git/npx calls and CL
     const claudeCfg = path.join(tmp, 'claude-cfg');
     const cliRes = spawnSync(
       process.execPath,
-      [path.join(repoRoot, 'cli', 'index.mjs'), 'install', '--host', 'claude', '--offline'],
+      [path.join(repoRoot, 'cli', 'index.mjs'), 'install', '--host', 'claude', '--offline', '--json'],
       {
         encoding: 'utf8',
         env: { PATH: '', CLAUDE_CONFIG_DIR: claudeCfg },

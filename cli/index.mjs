@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// sdd-forge zero-dep ESM CLI: init, change, check, audit, install, uninstall, doctor.
+// sdd zero-dep ESM CLI (compat alias: sdd-forge):
+// init, change, check, audit, install, uninstall, doctor, update.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +12,14 @@ import { isMainModule } from '../core/lib/entrypoint.mjs';
 import { requireRepoRoot } from '../core/lib/git-status.mjs';
 import { auditRepository, formatAuditReport } from '../core/repo-audit.mjs';
 import { formatCheckReport, runCheck } from './check.mjs';
+import {
+  formatChangeReport,
+  formatDoctorReport,
+  formatInitReport,
+  formatInstallReport,
+  formatUninstallReport,
+  formatUpdateReport,
+} from './formatters.mjs';
 import {
   HOST_ADAPTERS,
   HOST_NAMES,
@@ -26,18 +35,20 @@ const HOST_UNION = [...HOST_NAMES, 'all'].join('|');
 
 const USAGE =
   'Usage:\n' +
-  '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
-  '  sdd-forge change <new <name> [--bugfix]|status|archive <name> [--force] [--allow-stale-spec]> [--cwd <dir>]\n' +
-  '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate] [--verify] [--ci]\n' +
-  '  sdd-forge audit [--cwd <dir>] [--json] [--stale-days <days>]\n' +
-  `  sdd-forge install [--host ${HOST_UNION}] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n` +
-  `  sdd-forge uninstall [--host ${HOST_UNION}] [--profile <name>] [--dry-run]\n` +
-  `  sdd-forge doctor [--host ${HOST_UNION}] [--profile <name>] [--fix] [--check-update]\n` +
-  '  sdd-forge --version | --help\n';
+  '  sdd init [--cwd <dir>] [--dry-run] [--json]\n' +
+  '  sdd change <new <name> [--bugfix]|status|archive <name> [--force] [--allow-stale-spec]> [--cwd <dir>] [--json]\n' +
+  '  sdd check [--cwd <dir>] [--json] [--with-diff] [--skip-gate] [--verify] [--ci]\n' +
+  '  sdd audit [--cwd <dir>] [--json] [--stale-days <days>]\n' +
+  `  sdd install [--host ${HOST_UNION}] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--strict-upstream] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run] [--json]\n` +
+  `  sdd uninstall [--host ${HOST_UNION}] [--profile <name>] [--dry-run] [--json]\n` +
+  `  sdd doctor [--host ${HOST_UNION}] [--profile <name>] [--fix] [--check-update] [--json]\n` +
+  `  sdd update [--host ${HOST_UNION}] [--profile <name>] [--check-only] [--dry-run] [--json]\n` +
+  '  sdd --version | --help\n';
 
 const GLOBAL_OPTIONS = {
   help: { type: 'boolean', short: 'h', default: false },
   version: { type: 'boolean', short: 'v', default: false },
+  json: { type: 'boolean', default: false },
 };
 
 export class CliUsageError extends Error {
@@ -135,6 +146,7 @@ const COMMANDS = {
         allowStaleSpec: opts.allowStaleSpec,
       });
     },
+    format: (output, opts) => formatChangeReport(output, opts.subcmd),
   },
   init: {
     options: {
@@ -153,12 +165,12 @@ const COMMANDS = {
     async run(opts) {
       return scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
     },
+    format: (output) => formatInitReport(output),
   },
   check: {
     options: {
       ...GLOBAL_OPTIONS,
       cwd: { type: 'string' },
-      json: { type: 'boolean', default: false },
       'with-diff': { type: 'boolean', default: false },
       'skip-gate': { type: 'boolean', default: false },
       verify: { type: 'boolean', default: false },
@@ -168,7 +180,6 @@ const COMMANDS = {
       const rawCwd = requireNonEmptyFlag(values, 'cwd');
       return {
         cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
-        json: Boolean(values.json),
         withDiff: Boolean(values['with-diff']),
         skipGate: Boolean(values['skip-gate']),
         verify: Boolean(values.verify),
@@ -184,12 +195,12 @@ const COMMANDS = {
         ci: opts.ci,
       });
     },
+    format: (output) => formatCheckReport(output),
   },
   audit: {
     options: {
       ...GLOBAL_OPTIONS,
       cwd: { type: 'string' },
-      json: { type: 'boolean', default: false },
       'stale-days': { type: 'string' },
     },
     parse(values, base) {
@@ -204,7 +215,6 @@ const COMMANDS = {
       }
       return {
         cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
-        json: Boolean(values.json),
         staleDays,
         ...base,
       };
@@ -213,6 +223,7 @@ const COMMANDS = {
       const repoRoot = await requireRepoRoot(opts.cwd, 'audit');
       return auditRepository(repoRoot, { staleDays: opts.staleDays });
     },
+    format: (output) => formatAuditReport(output),
   },
   install: {
     options: {
@@ -222,6 +233,7 @@ const COMMANDS = {
       'upstream-ref': { type: 'string' },
       'upstream-dir': { type: 'string' },
       offline: { type: 'boolean', default: false },
+      'strict-upstream': { type: 'boolean', default: false },
       'with-planning': { type: 'boolean', default: false },
       'with-extras': { type: 'boolean', default: false },
       'with-deep-modules': { type: 'boolean', default: false },
@@ -251,6 +263,7 @@ const COMMANDS = {
         upstreamRef,
         upstreamSourceDir: rawUpstreamDir ? path.resolve(rawUpstreamDir) : undefined,
         offline: Boolean(values.offline),
+        strictUpstream: Boolean(values['strict-upstream']),
         withPlanning: Boolean(values['with-planning']),
         withExtras: Boolean(values['with-extras']),
         withDeepModules: Boolean(values['with-deep-modules']),
@@ -275,6 +288,7 @@ const COMMANDS = {
       }
       return { ok: true, ...(detectedHosts ? { detectedHosts } : {}), results };
     },
+    format: (output) => formatInstallReport(output),
   },
   uninstall: {
     options: {
@@ -305,6 +319,7 @@ const COMMANDS = {
       const results = adapters.map((adapter) => adapter.uninstall(opts));
       return { ok: true, ...(detectedHosts ? { detectedHosts } : {}), results };
     },
+    format: (output) => formatUninstallReport(output),
   },
   doctor: {
     options: {
@@ -342,6 +357,77 @@ const COMMANDS = {
       }
       return report;
     },
+    format: (output) => formatDoctorReport(output),
+  },
+  update: {
+    options: {
+      ...GLOBAL_OPTIONS,
+      host: { type: 'string' },
+      profile: { type: 'string' },
+      'check-only': { type: 'boolean', default: false },
+      'dry-run': { type: 'boolean', default: false },
+    },
+    parse(values, base) {
+      const host = requireNonEmptyFlag(values, 'host');
+      const profile = requireNonEmptyFlag(values, 'profile');
+      if (!base.help && !base.version && host !== undefined) {
+        resolveSelectedHosts(host);
+      }
+      return {
+        host,
+        profile,
+        checkOnly: Boolean(values['check-only']),
+        dryRun: Boolean(values['dry-run']),
+        ...base,
+      };
+    },
+    async run(opts) {
+      const currentVersion = readPackageVersion();
+      const update = await checkForUpdate({
+        currentVersion,
+        env: process.env,
+      });
+      const upgradeCommand = update.upgradeCommand ?? null;
+
+      if (opts.checkOnly) {
+        return {
+          ok: true,
+          currentVersion,
+          checkOnly: true,
+          dryRun: opts.dryRun,
+          update,
+          upgradeCommand,
+        };
+      }
+
+      const { adapters } = resolveHostTargets({
+        host: opts.host,
+        env: process.env,
+        opts,
+        requireDetected: false,
+        createError: makeUsageError,
+      });
+      const targetAdapters = adapters.length > 0 ? adapters : resolveSelectedHosts(opts.host ?? 'all');
+      const hosts = targetAdapters.map((adapter) =>
+        adapter.doctor(process.env, {
+          ...opts,
+          fix: !opts.dryRun,
+          repoRoot: REPO_ROOT,
+        })
+      );
+      const healthy = hosts.every((h) => Boolean(h.healthy));
+      return {
+        ok: healthy,
+        currentVersion,
+        checkOnly: false,
+        dryRun: opts.dryRun,
+        healthy,
+        update,
+        upgradeCommand,
+        hosts,
+      };
+    },
+    format: (output) => formatUpdateReport(output),
   },
 };
 
@@ -383,7 +469,11 @@ export function parseCliArgs(argv) {
     throw new CliUsageError(err.message);
   }
 
-  const base = { help: Boolean(values.help), version: Boolean(values.version) };
+  const base = {
+    help: Boolean(values.help),
+    version: Boolean(values.version),
+    json: Boolean(values.json),
+  };
   return { cmd: rawCmd, opts: spec.parse(values, base, positionals) };
 }
 
@@ -400,27 +490,17 @@ async function main() {
     return;
   }
 
-  const output = await COMMANDS[cmd].run(opts);
-  if (cmd === 'check') {
-    if (opts.json) {
-      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
-    } else {
-      process.stdout.write(formatCheckReport(output));
-    }
-    if (!output.ok) process.exitCode = 1;
-    return;
+  const spec = COMMANDS[cmd];
+  const output = await spec.run(opts);
+  if (opts.json || typeof spec.format !== 'function') {
+    process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+  } else {
+    process.stdout.write(spec.format(output, opts));
   }
-  if (cmd === 'audit') {
-    if (opts.json) {
-      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
-    } else {
-      process.stdout.write(formatAuditReport(output));
-    }
-    if (!output.ok) process.exitCode = 1;
-    return;
+
+  if ((cmd === 'check' || cmd === 'audit' || cmd === 'change') && output && output.ok === false) {
+    process.exitCode = 1;
   }
-  process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
-  if (cmd === 'change' && output && output.ok === false) process.exitCode = 1;
 }
 
 if (isMainModule(import.meta.url)) {

@@ -36,13 +36,22 @@ for (const dir of ['core', 'adapters', 'cli', 'scripts', 'tests']) {
   }
 }
 
+const parsedManifests = {};
 for (const jsonRel of [
   'package.json',
   '.sdd-forge.json',
   'adapters/antigravity/.antigravity-plugin/plugin.json',
   'adapters/antigravity/hooks.json',
 ]) {
-  JSON.parse(fs.readFileSync(path.join(REPO_ROOT, jsonRel), 'utf8'));
+  parsedManifests[jsonRel] = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, jsonRel), 'utf8'));
+}
+if (
+  parsedManifests['package.json'].version !==
+  parsedManifests['adapters/antigravity/.antigravity-plugin/plugin.json'].version
+) {
+  throw new Error(
+    `Version mismatch: package.json=${parsedManifests['package.json'].version}, plugin.json=${parsedManifests['adapters/antigravity/.antigravity-plugin/plugin.json'].version}`
+  );
 }
 
 for (const reviewerRel of [

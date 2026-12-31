@@ -1,68 +1,68 @@
-# bobo522487/agent-skills (`sdd-forge`)
+# SDD Forge (`sdd`)
 
-> 内核与宿主机解耦的 SDD 工作流：零依赖纯 ESM 确定性内核（`core/`）+ 六宿主一等适配器（Antigravity / DSH / Gemini / Claude Code / Cursor / Codex）+ 极简双入口（`/grill-with-docs` → `/implement`）+ 物理只读双轴审查。
+面向 **Antigravity、DeepSeek Harness (DSH)、Gemini CLI、Claude Code、Cursor、Codex、WorkBuddy** 七大宿主的内核解耦、零外部运行时依赖 SDD 工作流。
 
-## 30 秒安装 / 升级（纯 Node CLI，零第三方依赖）
+> **架构原则**：核心规则与门禁完全宿主无关（`core/`）；各宿主仅保留薄适配器（`adapters/`、`cli/hosts/`）；CLI 主命令为 `sdd`（保留 `sdd-forge` 兼容别名），零第三方 npm 依赖（Node.js `>= 20`）。
 
-前置：`node >= 20`、`git`（安装 Antigravity 时另需 `agy` CLI；安装 DSH 时需 `dsh` 与 `pnpm` CLI）。
+## 快速安装
+
+推荐使用带版本 tag 的安装命令，避免命中陈旧的 `npx` 缓存；若网络拉取上游技能失败，默认自动降级到内置核心技能包（可加 `--strict-upstream` 强制失败）：
 
 ```bash
-# 零参数自动探测本机已安装宿主（Antigravity / DSH / Gemini / Claude Code / Cursor / Codex）并安装
-npx github:bobo522487/agent-skills install
+# 锁定版本自动探测本机所有已安装宿主并安装（也可加 --init 一并初始化当前仓库）
+npx --yes github:bobo522487/agent-skills#v0.9.0 install
 
-# 也可显式指定单一宿主或全部宿主（支持 --profile 指定 DSH profile）
-npx github:bobo522487/agent-skills install --host antigravity
-npx github:bobo522487/agent-skills install --host dsh --profile web
-npx github:bobo522487/agent-skills install --host gemini
-npx github:bobo522487/agent-skills install --host claude   # 或 --host cursor / --host codex / --host workbuddy
-npx github:bobo522487/agent-skills install --host all --init
+# 安装到指定宿主：antigravity | dsh | gemini | claude | cursor | codex | workbuddy | all
+npx --yes github:bobo522487/agent-skills#v0.9.0 install --host claude --init
 
-# 离线 / 内网环境：使用内置 5 核心技能兜底或指定本地上游镜像目录
-npx github:bobo522487/agent-skills install --offline
-
-# 仅在当前 Git 仓库补齐 3 份工程文档模板，并自动探测技术栈生成 .sdd-forge.json 门禁（存在即跳过）
-npx github:bobo522487/agent-skills init
-
-# 在本地终端或 CI 中一键运行与宿主钩子同源的风险算分 + 物理门禁（失败退出码 1，支持 --json）
-npx github:bobo522487/agent-skills check
-
-# 诊断宿主健康状态，或加上 --fix 本地自动修复缺失 bundle 与未补丁技能
-npx github:bobo522487/agent-skills doctor --fix
-
-# 干净卸载指定宿主（省略 --host 时自动探测）
-npx github:bobo522487/agent-skills uninstall
+# 离线/企业内网直接安装内置 5 个核心技能（零网络）
+npx --yes github:bobo522487/agent-skills#v0.9.0 install --offline
 ```
 
-- **分层上游技能**：默认仅安装 5 个最小闭环核心技能（`grill-with-docs`、`domain-modeling`、`implement`、`tdd`、`codebase-design`），降低每轮系统提示上下文税；需要 Issue Tracker 规划链或独立排障/重构/复盘工具时可按需叠加 `--with-planning` 与 `--with-extras`。
-- **结构化行为补丁**：安装器使用 `core/lib/frontmatter.mjs` 精确移除 2 个日常 `mattpocock/skills` 技能中的 `disable-model-invocation` 并执行写后断言（失败即中止，绝不静默退化）。
-- **原子组装校验**：安装 Antigravity 时仅把 `core/` + `adapters/antigravity/` + `shared/` 组装到临时目录，通过 `agy plugin validate --strict` 后再替换。
-- **真实 DSH 注册**：DSH 只加载 profile 的 `dsh.profile.bundles`；安装器复制 bundle 后会调用 `dsh plugin --profile <name> add <abs dir>`，随后校验 profile manifest 确已声明该 bundle，否则报错退出。`sdd-forge doctor --host dsh` 同时报告安装与注册状态。
+默认安装内置核心技能包（含 2 个日常自动触发核心技能 `/grill-with-docs`、`/implement` 与按需工具技能）。常用安装选项：`--with-planning`（规划技能）、`--with-extras`（完整增强技能）、`--with-deep-modules`（TS 深模块技能）、`--with-fast`（Antigravity 正交加速层 `agy-fast`）、`--strict-upstream`（CI 禁止离线降级）、`--dry-run`（仅预览）。
 
-## 日常界面：只记两类动作
+## 日常使用（`sdd` CLI）
 
-1. **极小微调**：恰好 1 文件、≤1 hunk、不改契约/行为、不碰高危路径（DB 迁移 / 鉴权 / API 契约 / 敏感文件 / CI）；直接改完跑局部快测，不敲斜杠命令。
-2. **动脑需求**：显式双入口 `/grill-with-docs` → `/implement`（人工闸门只有一个：「开工 / 可以」），或直接使用统一自然语言入口 `/sdd <需求>` 自动分流。
+所有子命令默认输出精简人类可读摘要，统一支持 `--json` 输出结构化 JSON 供脚本或 Agent 解析：
 
-## 仓库结构
+| 命令 | 用途 |
+| :--- | :--- |
+| `sdd init [--cwd <dir>] [--dry-run] [--json]` | 幂等投射 3 份核心文档模板、维护 `AGENTS.md`/`CLAUDE.md` 托管块，并探测生成 `.sdd-forge.json` |
+| `sdd change new <name> [--bugfix]` | 创建 `.scratch/<name>/` 变更包（EARS + GWT `spec.md` 与 `tasks.md`，支持 `.sdd-forge/templates/` 覆盖） |
+| `sdd change status` / `archive <name>` | 查看活跃变更包进度；归档前强校验 `tasks.md` 勾选状态与 `spec_target` 活体规格同步 |
+| `sdd check [--verify] [--ci] [--json]` | 一次输出变更复杂度、文档契约健康度、物理门禁（支持 `scopedGates`）与可选实证验证结果 |
+| `sdd audit [--stale-days <n>] [--json]` | 零 Token 确定性仓库熵审计：活体文档断链、陈旧 `.scratch/` 变更包、ADR 编号连续性与规则预算 |
+| `sdd doctor [--host <h>] [--fix] [--check-update]` | 离线检查全部宿主健康度；`--fix` 自动重建损坏包并补丁 frontmatter |
+| `sdd update [--check-only] [--host <h>] [--dry-run]` | 无状态检查 GitHub 最新稳定版、输出锁版本升级命令，并自动执行本地宿主自检修复 |
+| `sdd uninstall [--host <h>] [--dry-run]` | 卸载已安装的宿主插件或技能包 |
+
+### 物理门禁与按需遥测（`.sdd-forge.json`）
+
+- `gate`：默认全局物理门禁命令数组（如 `[["npm", "test"]]`）。
+- `scopedGates`：按路径 glob 精准触发局部快检（如 `{ "match": ["core/**"], "cmd": ["node", "--test"] }`），未命中时不空跑无关测试。
+- `verify`：仅在 `sdd check --verify` 执行的 L4/L5 端到端实证命令，不拖慢每轮停止门禁。
+- `telemetry`：默认关闭；设为 `true` 后在 `.scratch/loop-log.jsonl` 追加记录每次门禁的耗时、失败原因与尝试次数。
+
+## 目录结构
 
 ```text
-cordis.patch.yml                    # DSH bundle 插件行
-locale/{en,zh}.json                 # DSH Plugin Manager 展示元数据
-icon.svg                            # DSH 插件图标
-package.json                        # sdd-forge CLI 入口、ESM exports 与 DSH bundle 声明
-core/                               # 纯确定性内核（零宿主耦合）
-  lib/{git-status,frontmatter}.mjs
-  {contract,doc-contract,review-scope,stop-gate}.mjs
-adapters/
-  antigravity/                      # Antigravity stdio hooks + agy-fast 探测
-  dsh/                              # DSH Cordis 插件（进程内直调 core/）
-shared/
-  rules/AGENTS.md
-  agents/{standards-reviewer,spec-reviewer}.md
-  skills/review-router/SKILL.md
-  templates/{constitution,architecture,coding-standards}.md
-cli/                                # 零依赖安装与初始化 CLI
-tests/                              # node --test 全覆盖
-docs/adr/                           # 含 ADR-0005 内核与多宿主解耦决策
-GLOSSARY.md
+core/                 # 零依赖纯 ESM 确定性内核（doc-contract / change-packet / review-scope / stop-gate / spec-audit / repo-audit / prose-audit / lib/）
+shared/               # 跨宿主共享真源：rules/AGENTS.md、agents/（物理只读双轴审查）、skills/、templates/
+adapters/             # 宿主运行时适配器：antigravity/、dsh/、gemini/
+cli/                  # 零依赖 CLI（index / check / formatters / update-check / upstream-skills / hosts/ / fallback-skills/）
+docs/adr/             # 不可变架构决策记录（ADR-0001 ~ ADR-0009）
+tests/                # 零依赖 node:test 自动化测试套件
+```
+
+## 关键文档与单一真源
+
+- 协议真源：`shared/rules/AGENTS.md` | 审查路由：`shared/skills/review-router/SKILL.md` | 术语表：`GLOSSARY.md`
+- 常量与技能清单真源：`core/contract.mjs` | 架构决策：`docs/adr/`
+
+## 开发与验证
+
+```bash
+npm test                     # 运行全部零依赖 node:test 自动化测试
+npm run verify               # 运行本仓物理门禁（语法、JSON/版本一致性、frontmatter 与 prose-audit）
+node ./cli/index.mjs audit   # 运行零 Token 仓库熵审计
 ```

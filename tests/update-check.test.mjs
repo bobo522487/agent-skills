@@ -42,7 +42,7 @@ test('checkForUpdate uses injected fetchImpl, formats notice, respects disable s
   assert.equal(res.checked, true);
   assert.equal(res.hasUpdate, true);
   assert.equal(res.latest, 'v0.9.0');
-  assert.match(res.notice, /v0\.9\.0.*v0\.8\.0.*npx github:acme\/sdd-forge install/);
+  assert.match(res.notice, /v0\.9\.0.*v0\.8\.0.*npx --yes github:acme\/sdd-forge#v0\.9\.0 install/);
 
   let called = false;
   const disabled = await checkForUpdate({
@@ -130,12 +130,12 @@ test('sdd-forge doctor --check-update runs opt-in update check against loopback 
         );
       });
 
-    const defaultRun = await runCli(['doctor', '--host', 'gemini']);
+    const defaultRun = await runCli(['doctor', '--host', 'gemini', '--json']);
     assert.equal(defaultRun.code, 0, defaultRun.stderr);
     assert.equal(requests.length, 0);
     assert.equal('update' in JSON.parse(defaultRun.stdout), false);
 
-    const optInRun = await runCli(['doctor', '--host', 'gemini', '--check-update']);
+    const optInRun = await runCli(['doctor', '--host', 'gemini', '--check-update', '--json']);
     assert.equal(optInRun.code, 0, optInRun.stderr);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].url, '/repos/test-owner/test-repo/releases/latest');
