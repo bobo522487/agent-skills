@@ -91,7 +91,7 @@ export async function runCheck(
 export function formatCheckReport(result) {
   const { ok, scope, gate, prose, spec, verify } = result;
   if (scope?.error) {
-    return `✗ sdd-forge check 失败：${scope.error}\n`;
+    return `✗ sdd check 失败：${scope.error}\n`;
   }
 
   const lines = [];
@@ -117,7 +117,7 @@ export function formatCheckReport(result) {
     lines.push(`  物理门禁：FAIL（${gate.runner || 'gate'}）`);
     if (gate.detail) lines.push(`  失败详情：${gate.detail}`);
   } else if (gate.status === 'unconfigured') {
-    lines.push('  物理门禁：未配置（可运行 sdd-forge init 自动探测并生成 .sdd-forge.json）');
+    lines.push('  物理门禁：未配置（可运行 sdd init 自动探测并生成 .sdd-forge.json）');
   } else if (gate.status === 'no-code-changes') {
     lines.push('  物理门禁：跳过（无有效源码改动）');
   } else if (gate.status === 'no-scoped-match') {

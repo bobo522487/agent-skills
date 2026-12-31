@@ -231,6 +231,44 @@ function installFromSourceDir({
  * - 'git': two-phase pinned git-fetch from UPSTREAM_REPO@UPSTREAM_REF
  * - 'npx': npx skills@latest CLI + transactional frontmatter patching
  */
+function installWithOfflineFallback({
+  expected,
+  fallbackSourceDir,
+  skillsRoot,
+  autoInvokeSkills,
+  transformSkillDir,
+  renameSync,
+  rmSync,
+  fallbackFrom,
+  fallbackReason,
+}) {
+  if (!fallbackSourceDir || !fs.existsSync(fallbackSourceDir)) return null;
+  const available = expected.filter((skill) => Boolean(findUpstreamSkillDir(fallbackSourceDir, skill)));
+  if (available.length === 0) return null;
+  const skippedOptional = expected.filter((skill) => !available.includes(skill));
+  const installed = installFromSourceDir({
+    skillsRoot,
+    skillNames: available,
+    sourceRepoDir: fallbackSourceDir,
+    autoInvokeSkills,
+    transformSkillDir,
+    renameSync,
+    rmSync,
+  });
+  return {
+    expected,
+    installed,
+    patched: installed.map((skill) => ({ skill, status: 'offline-fallback-installed' })),
+    transport: 'local',
+    fallback: 'offline',
+    fallbackFrom,
+    fallbackReason,
+    ...(skippedOptional.length > 0 ? { skippedOptional } : {}),
+    dryRun: false,
+    offline: true,
+  };
+}
+
 export function installUpstreamSkills({
   transport,
   targetAgent,
@@ -241,6 +279,7 @@ export function installUpstreamSkills({
   withDeepModules = false,
   dryRun = false,
   offline = false,
+  fallbackOnError = false,
   autoInvokeSkills = AUTO_INVOKE_SKILLS,
   upstreamSourceDir,
   fallbackSourceDir = DEFAULT_FALLBACK_DIR,
@@ -286,15 +325,36 @@ export function installUpstreamSkills({
   if (effectiveTransport === 'local' || effectiveTransport === 'git') {
     const targetRoot = skillsRoot || resolveDefaultSkillsRoot(env);
     let cloneTmpDir = null;
-    const sourceRepoDir =
-      effectiveTransport === 'local'
-        ? upstreamSourceDir || fallbackSourceDir
-        : (cloneTmpDir = fetchUpstreamRepoToTemp({
-            upstreamRef,
-            env,
-            spawn,
-            timeoutMs: effectiveTimeoutMs,
-          }));
+    let sourceRepoDir;
+    if (effectiveTransport === 'local') {
+      sourceRepoDir = upstreamSourceDir || fallbackSourceDir;
+    } else {
+      try {
+        cloneTmpDir = fetchUpstreamRepoToTemp({
+          upstreamRef,
+          env,
+          spawn,
+          timeoutMs: effectiveTimeoutMs,
+        });
+        sourceRepoDir = cloneTmpDir;
+      } catch (err) {
+        if (fallbackOnError) {
+          const fallbackRes = installWithOfflineFallback({
+            expected,
+            fallbackSourceDir,
+            skillsRoot: targetRoot,
+            autoInvokeSkills,
+            transformSkillDir,
+            renameSync,
+            rmSync,
+            fallbackFrom: 'git',
+            fallbackReason: err?.message || 'Upstream git fetch failed',
+          });
+          if (fallbackRes) return fallbackRes;
+        }
+        throw err;
+      }
+    }
 
     try {
       const installed = installFromSourceDir({
@@ -330,9 +390,23 @@ export function installUpstreamSkills({
     { env, stdio: 'inherit', timeoutMs: effectiveTimeoutMs }
   );
   if (!res?.ok) {
-    throw new Error(
-      `Failed to install upstream skills (${UPSTREAM_REPO}) for agent "${effectiveAgent}"${res?.summary ? `: ${res.summary}` : ''}`
-    );
+    const errMsg = `Failed to install upstream skills (${UPSTREAM_REPO}) for agent "${effectiveAgent}"${res?.summary ? `: ${res.summary}` : ''}`;
+    if (fallbackOnError) {
+      const targetRoot = skillsRoot || resolveDefaultSkillsRoot(env);
+      const fallbackRes = installWithOfflineFallback({
+        expected,
+        fallbackSourceDir,
+        skillsRoot: targetRoot,
+        autoInvokeSkills,
+        transformSkillDir,
+        renameSync,
+        rmSync,
+        fallbackFrom: 'npx',
+        fallbackReason: errMsg,
+      });
+      if (fallbackRes) return fallbackRes;
+    }
+    throw new Error(errMsg);
   }
 
   const autoInvokeToPatch = expected.filter((skill) => autoInvokeSkills.includes(skill));

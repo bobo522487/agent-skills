@@ -1,0 +1,67 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify version parity (tag, package.json, plugin.json)
+        shell: bash
+        run: |
+          node - <<'EOF'
+          import fs from 'node:fs';
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const plugin = JSON.parse(
+            fs.readFileSync('adapters/antigravity/.antigravity-plugin/plugin.json', 'utf8')
+          );
+          if (pkg.version !== plugin.version) {
+            throw new Error(`Version mismatch: package.json=${pkg.version}, plugin.json=${plugin.version}`);
+          }
+          const refName = process.env.GITHUB_REF_NAME || '';
+          if (process.env.GITHUB_REF_TYPE === 'tag' && refName.startsWith('v')) {
+            const tagVersion = refName.slice(1);
+            if (tagVersion !== pkg.version) {
+              throw new Error(`Tag ${refName} does not match package.json version ${pkg.version}`);
+            }
+          }
+          console.log(`Version parity OK: v${pkg.version}`);
+          EOF
+
+      - name: Run full verification gate
+        run: |
+          npm test
+          npm run verify
+          node ./cli/index.mjs audit
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, skipping creation."
+          else
+            gh release create "$TAG" --generate-notes --title "$TAG"
+          fi
+
+      - name: Publish to npm (optional when NPM_TOKEN is configured)
+        if: startsWith(github.ref, 'refs/tags/v') && secrets.NPM_TOKEN != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public

@@ -117,6 +117,7 @@ function installAntigravityHost(
     withDeepModules = false,
     withFast = false,
     offline = false,
+    strictUpstream = false,
     upstreamSourceDir,
     dryRun = false,
     env = process.env,
@@ -138,7 +139,7 @@ function installAntigravityHost(
       throw new Error(`agy plugin validate --strict failed:\n${validate.summary}`);
     }
 
-    installUpstreamSkills({
+    const upstreamRes = installUpstreamSkills({
       transport: 'npx',
       targetAgent: 'antigravity',
       skillsRoot: resolveAntigravitySkillsRoot(env),
@@ -146,6 +147,7 @@ function installAntigravityHost(
       withExtras,
       withDeepModules,
       offline,
+      fallbackOnError: !strictUpstream,
       upstreamSourceDir,
       dryRun: false,
       env,
@@ -200,7 +202,19 @@ function installAntigravityHost(
       }
     }
 
-    return { host: 'antigravity', installed: true };
+    return {
+      host: 'antigravity',
+      installed: true,
+      ...(upstreamRes?.fallback === 'offline'
+        ? {
+            upstreamFallback: {
+              from: upstreamRes.fallbackFrom,
+              reason: upstreamRes.fallbackReason,
+              ...(upstreamRes.skippedOptional ? { skippedOptional: upstreamRes.skippedOptional } : {}),
+            },
+          }
+        : {}),
+    };
   } finally {
     safeRemove(tmpDir);
     safeRemove(backupDir);

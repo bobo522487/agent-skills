@@ -97,7 +97,7 @@ test('cli doctor accepts --profile for DSH host', () => {
   try {
     const r = spawnSync(
       process.execPath,
-      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'dsh', '--profile', 'alpha'],
+      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'dsh', '--profile', 'alpha', '--json'],
       { encoding: 'utf8', env: { DSH_HOME: home } }
     );
     assert.equal(r.status, 0, r.stderr);

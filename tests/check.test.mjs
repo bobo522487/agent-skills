@@ -162,7 +162,7 @@ test('sdd-forge check reports unconfigured gate clearly and fails closed in --ci
     assert.equal(localRes.gate.status, 'unconfigured');
     assert.match(
       formatCheckReport(localRes),
-      /物理门禁：未配置（可运行 sdd-forge init 自动探测并生成 \.sdd-forge\.json）/
+      /物理门禁：未配置（可运行 sdd init 自动探测并生成 \.sdd-forge\.json）/
     );
 
     const ciRes = await runCheck(dir, { ci: true });

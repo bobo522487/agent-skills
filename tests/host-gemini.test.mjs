@@ -88,7 +88,7 @@ test('geminiAdapter installs sdd-forge + minimal CORE_SKILLS atomically, support
 
     const cliDoc = spawnSync(
       process.execPath,
-      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'gemini'],
+      [path.join(REPO_ROOT, 'cli', 'index.mjs'), 'doctor', '--host', 'gemini', '--json'],
       { encoding: 'utf8', env: { ...process.env, GEMINI_SKILLS_DIR: skillsRoot } }
     );
     assert.equal(cliDoc.status, 0, cliDoc.stderr);

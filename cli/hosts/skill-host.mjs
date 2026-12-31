@@ -185,6 +185,7 @@ export function createSkillHostAdapter({
       withExtras = false,
       withDeepModules = false,
       offline = false,
+      strictUpstream = false,
       dryRun = false,
       env = process.env,
       spawn,
@@ -231,8 +232,8 @@ export function createSkillHostAdapter({
       rmSync,
     });
 
-    const installedUpstreamSkills = skipUpstream
-      ? []
+    const upstreamRes = skipUpstream
+      ? null
       : installUpstreamSkills({
           transport: 'git',
           skillsRoot,
@@ -240,6 +241,7 @@ export function createSkillHostAdapter({
           withExtras,
           withDeepModules,
           offline,
+          fallbackOnError: !strictUpstream,
           upstreamSourceDir,
           upstreamRef,
           ...(typeof transformSkillDir === 'function' ? { transformSkillDir } : {}),
@@ -247,7 +249,7 @@ export function createSkillHostAdapter({
           spawn,
           renameSync,
           rmSync,
-        }).installed;
+        });
 
     return {
       host: name,
@@ -256,7 +258,16 @@ export function createSkillHostAdapter({
       installed: true,
       skillName: SKILL_NAME,
       nativeOnDemandSkills: installedNativeSkills,
-      upstreamSkills: installedUpstreamSkills,
+      upstreamSkills: upstreamRes ? upstreamRes.installed : [],
+      ...(upstreamRes?.fallback === 'offline'
+        ? {
+            upstreamFallback: {
+              from: upstreamRes.fallbackFrom,
+              reason: upstreamRes.fallbackReason,
+              ...(upstreamRes.skippedOptional ? { skippedOptional: upstreamRes.skippedOptional } : {}),
+            },
+          }
+        : {}),
     };
   }
 

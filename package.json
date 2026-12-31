@@ -4,6 +4,7 @@
   "description": "Kernel-decoupled SDD workflow for Antigravity, DeepSeek Harness (DSH), and Gemini: deterministic core, thin host adapters, physically read-only dual-axis review, and zero-dep CLI.",
   "type": "module",
   "bin": {
+    "sdd": "./cli/index.mjs",
     "sdd-forge": "./cli/index.mjs"
   },
   "scripts": {

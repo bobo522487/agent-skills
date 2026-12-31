@@ -27,5 +27,5 @@
 ## SDD Forge 工程文档与工作流导航
 - 工程红线 / 架构职责 / 编码标准：`docs/constitution.md`、`docs/architecture.md`（规划前必读）、`docs/coding-standards.md`（Review 必读）
 - 领域术语与架构决策：`GLOSSARY.md`、`docs/adr/`（由 `/grill-with-docs` 懒创建维护）
-- 变更包与门禁校验：`sdd-forge change new <name> [--bugfix]` / `status` / `archive <name>`、`sdd-forge check`
+- 变更包与门禁校验：`sdd change new <name> [--bugfix]` / `status` / `archive <name>`、`sdd check`
 <!-- sdd-forge:end -->
