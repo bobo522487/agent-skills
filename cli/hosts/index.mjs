@@ -1,22 +1,59 @@
-// Single host lifecycle registry: owns the canonical adapter map, host name list,
-// host selection/auto-detection, and shared target resolution for CLI commands.
+// Single host lifecycle registry: owns the canonical adapter map, declarative standard skill-host
+// manifest, host selection/auto-detection, and shared target resolution for CLI commands.
 
 import { antigravityAdapter } from './antigravity.mjs';
-import { claudeAdapter } from './claude.mjs';
-import { codexAdapter } from './codex.mjs';
-import { cursorAdapter } from './cursor.mjs';
 import { dshAdapter } from './dsh.mjs';
 import { geminiAdapter } from './gemini.mjs';
-import { workbuddyAdapter } from './workbuddy.mjs';
+import { createSkillHostAdapter } from './skill-host.mjs';
+
+const SKILL_HOST_MANIFEST = Object.freeze([
+  {
+    name: 'claude',
+    cliBin: 'claude',
+    envSkillsDir: 'CLAUDE_SKILLS_DIR',
+    envHomeDir: 'CLAUDE_CONFIG_DIR',
+    defaultRelConfigDir: ['.claude'],
+    defaultRelSkillsDir: ['.claude', 'skills'],
+  },
+  {
+    name: 'cursor',
+    cliBin: 'cursor',
+    envSkillsDir: 'CURSOR_SKILLS_DIR',
+    defaultRelConfigDir: ['.cursor'],
+    defaultRelSkillsDir: ['.cursor', 'skills'],
+  },
+  {
+    name: 'codex',
+    cliBin: 'codex',
+    envSkillsDir: 'CODEX_SKILLS_DIR',
+    envHomeDir: 'CODEX_HOME',
+    defaultRelConfigDir: ['.codex'],
+    defaultRelSkillsDir: ['.codex', 'skills'],
+  },
+  {
+    name: 'workbuddy',
+    cliBin: 'workbuddy',
+    envSkillsDir: 'WORKBUDDY_SKILLS_DIR',
+    envHomeDir: 'WORKBUDDY_HOME',
+    candidateRelConfigDirs: [['.workbuddy-ai'], ['.workbuddy']],
+    candidateRelSkillsDirs: [
+      ['.workbuddy-ai', 'skills'],
+      ['.workbuddy', 'skills'],
+    ],
+    defaultRelConfigDir: ['.workbuddy'],
+    defaultRelSkillsDir: ['.workbuddy', 'skills'],
+  },
+]);
+
+const STANDARD_SKILL_HOST_ADAPTERS = Object.fromEntries(
+  SKILL_HOST_MANIFEST.map((spec) => [spec.name, createSkillHostAdapter(spec)])
+);
 
 export const HOST_ADAPTERS = Object.freeze({
   antigravity: antigravityAdapter,
   dsh: dshAdapter,
   gemini: geminiAdapter,
-  claude: claudeAdapter,
-  cursor: cursorAdapter,
-  codex: codexAdapter,
-  workbuddy: workbuddyAdapter,
+  ...STANDARD_SKILL_HOST_ADAPTERS,
 });
 
 export const HOST_NAMES = Object.freeze(Object.keys(HOST_ADAPTERS));

@@ -4,9 +4,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { RESERVED_SCRATCH_DIRS, stripWrappingQuotes } from './lib/doc-pointers.mjs';
 import { getFrontmatterField } from './lib/frontmatter.mjs';
 
-const RESERVED_DIRS = new Set(['archive', 'issues']);
 const PLACEHOLDER_RE = /\bREPLACE_ME\b/;
 const FR_ID_RE = /\bFR-\d+\b/g;
 const OUT_OF_SCOPE_RE = /(?:Out-of-Scope|非目标)/i;
@@ -20,18 +20,6 @@ function extractUniqueMatches(text, regex) {
     found.add(match[0]);
   }
   return [...found].sort();
-}
-
-function stripWrappingQuotes(value) {
-  if (!value) return '';
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
 }
 
 function extractVerifyCommand(raw) {
@@ -144,7 +132,7 @@ export function auditActiveSpecs(repoRoot) {
   const warnings = [];
 
   for (const entry of entries) {
-    if (!entry.isDirectory() || RESERVED_DIRS.has(entry.name)) continue;
+    if (!entry.isDirectory() || RESERVED_SCRATCH_DIRS.has(entry.name)) continue;
     const changeDir = path.join(scratchDir, entry.name);
     const specAbs = path.join(changeDir, 'spec.md');
     if (!fs.existsSync(specAbs)) continue;

@@ -4,11 +4,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { RESERVED_SCRATCH_DIRS, stripWrappingQuotes } from './lib/doc-pointers.mjs';
 import { getFrontmatterField } from './lib/frontmatter.mjs';
 import { readWorkingTreeSnapshot, requireRepoRoot } from './lib/git-status.mjs';
 
 const VALID_CHANGE_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
-const RESERVED_NAMES = new Set(['archive', 'issues']);
 
 const RECONCILE_CHECKLIST = Object.freeze([
   '检查 GLOSSARY.md：本次是否新增或修订了核心领域术语？',
@@ -17,23 +17,11 @@ const RECONCILE_CHECKLIST = Object.freeze([
 ]);
 
 function assertValidChangeName(name) {
-  if (typeof name !== 'string' || !VALID_CHANGE_NAME_RE.test(name) || RESERVED_NAMES.has(name)) {
+  if (typeof name !== 'string' || !VALID_CHANGE_NAME_RE.test(name) || RESERVED_SCRATCH_DIRS.has(name)) {
     throw new Error(
       `Invalid change name "${String(name)}". Use kebab-case (a-z, 0-9, "-") and avoid reserved names (archive, issues).`
     );
   }
-}
-
-function stripWrappingQuotes(value) {
-  if (!value) return '';
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
 }
 
 function loadCustomTemplate(repoRoot, filename, name) {
@@ -214,7 +202,7 @@ export async function listChangePackets(cwd) {
   if (fs.existsSync(scratchDir) && fs.statSync(scratchDir).isDirectory()) {
     const entries = fs.readdirSync(scratchDir, { withFileTypes: true });
     for (const entry of entries) {
-      if (!entry.isDirectory() || RESERVED_NAMES.has(entry.name)) continue;
+      if (!entry.isDirectory() || RESERVED_SCRATCH_DIRS.has(entry.name)) continue;
       const dir = path.join(scratchDir, entry.name);
       const specFile = path.join(dir, 'spec.md');
       const tasksFile = path.join(dir, 'tasks.md');

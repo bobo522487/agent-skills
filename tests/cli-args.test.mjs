@@ -8,11 +8,8 @@ import { fileURLToPath } from 'node:url';
 import * as antigravityRuntimeMod from '../adapters/antigravity/lib/runtime.mjs';
 import * as antigravityHostMod from '../cli/hosts/antigravity.mjs';
 import * as dshHostMod from '../cli/hosts/dsh.mjs';
-import * as claudeHostMod from '../cli/hosts/claude.mjs';
-import * as codexHostMod from '../cli/hosts/codex.mjs';
-import * as workbuddyHostMod from '../cli/hosts/workbuddy.mjs';
-import * as cursorHostMod from '../cli/hosts/cursor.mjs';
 import * as geminiHostMod from '../cli/hosts/gemini.mjs';
+import { HOST_ADAPTERS } from '../cli/hosts/index.mjs';
 const { antigravityAdapter } = antigravityHostMod;
 const { dshAdapter } = dshHostMod;
 const { geminiAdapter } = geminiHostMod;
@@ -141,10 +138,10 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
   assert.deepEqual(Object.keys(antigravityHostMod), ['antigravityAdapter']);
   assert.deepEqual(Object.keys(dshHostMod), ['dshAdapter']);
   assert.deepEqual(Object.keys(geminiHostMod), ['geminiAdapter']);
-  assert.deepEqual(Object.keys(claudeHostMod), ['claudeAdapter']);
-  assert.deepEqual(Object.keys(cursorHostMod), ['cursorAdapter']);
-  assert.deepEqual(Object.keys(codexHostMod), ['codexAdapter']);
-  assert.deepEqual(Object.keys(workbuddyHostMod), ['workbuddyAdapter']);
+  assert.deepEqual(
+    ['claude', 'cursor', 'codex', 'workbuddy'].map((name) => HOST_ADAPTERS[name].name),
+    ['claude', 'cursor', 'codex', 'workbuddy']
+  );
   assert.equal(resolveSelectedHosts('all').length, 7);
   assert.throws(() => resolveSelectedHosts('unknown'), /Unsupported host/);
 

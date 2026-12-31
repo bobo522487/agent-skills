@@ -117,3 +117,58 @@ test('createChangePacket honors .sdd-forge/templates overrides and archiveChange
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('evaluateStopGate writes .scratch/loop-log.jsonl only when telemetry: true is explicitly opted in', async () => {
+  const repoOff = makeTempGitRepo('sdd-telemetry-off-');
+  const repoOn = makeTempGitRepo('sdd-telemetry-on-');
+  try {
+    fs.writeFileSync(
+      path.join(repoOff, '.sdd-forge.json'),
+      JSON.stringify({ gate: [['echo', 'ok']] }, null, 2),
+      'utf8'
+    );
+    fs.writeFileSync(
+      path.join(repoOn, '.sdd-forge.json'),
+      JSON.stringify({ gate: [['echo', 'ok']], telemetry: true }, null, 2),
+      'utf8'
+    );
+
+    const snap = {
+      ok: true,
+      entries: [{ file: 'src/app.mjs', category: 'code' }],
+      hasEffectiveCodeChanges: true,
+      contentHash: 'hash-1',
+    };
+
+    const resOff = await evaluateStopGate({
+      cwd: repoOff,
+      stateStore: createMemoryStateStore(),
+      turnPhase: 'fresh-turn',
+      snapshot: snap,
+      commandRunner: async () => ({ status: 0, stdout: 'ok', stderr: '' }),
+    });
+    assert.equal(resOff.status, 'passed');
+    assert.equal(fs.existsSync(path.join(repoOff, '.scratch', 'loop-log.jsonl')), false);
+
+    const resOnFail = await evaluateStopGate({
+      cwd: repoOn,
+      stateStore: createMemoryStateStore(),
+      turnPhase: 'fresh-turn',
+      snapshot: snap,
+      commandRunner: async () => ({ status: 1, stdout: '', stderr: 'boom' }),
+    });
+    assert.equal(resOnFail.decision, 'continue');
+    const logPath = path.join(repoOn, '.scratch', 'loop-log.jsonl');
+    assert.equal(fs.existsSync(logPath), true);
+    const lines = fs.readFileSync(logPath, 'utf8').trim().split(/\r?\n/);
+    assert.equal(lines.length, 1);
+    const entry = JSON.parse(lines[0]);
+    assert.equal(entry.status, 'failed');
+    assert.equal(entry.decision, 'continue');
+    assert.equal(entry.count, 1);
+    assert.ok(typeof entry.durationMs === 'number');
+  } finally {
+    fs.rmSync(repoOff, { recursive: true, force: true });
+    fs.rmSync(repoOn, { recursive: true, force: true });
+  }
+});
