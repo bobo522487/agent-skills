@@ -1,6 +1,6 @@
 // Host-agnostic async stop boundary gate (single track for both CLI hooks and long-lived hosts like DSH).
-// Supports configurable fail-fast multi-command gates (.sdd-forge.json or package.json#sddForge.gate)
-// with fallback to package.json scripts["lint:boundaries"].
+// Supports configurable fail-fast multi-command gates (.sdd-forge.json or package.json#sddForge.gate),
+// path-scoped conditional sensors (scopedGates), fixHint guidance, and lint:boundaries fallback.
 
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -81,12 +81,18 @@ async function readJsonFile(filePath) {
   }
 }
 
-function normalizeGateEntry(entry) {
+function normalizeGateEntry(entry, inheritedFixHint = '') {
+  const defaultHint = typeof inheritedFixHint === 'string' ? inheritedFixHint.trim() : '';
   if (Array.isArray(entry) && entry.length > 0 && entry.every((part) => typeof part === 'string')) {
     const bin = entry[0].trim();
     if (!bin) return null;
     const args = entry.slice(1);
-    return { bin, args, label: [bin, ...args].join(' ') };
+    return {
+      bin,
+      args,
+      label: [bin, ...args].join(' '),
+      ...(defaultHint ? { fixHint: defaultHint } : {}),
+    };
   }
   if (entry && typeof entry === 'object' && typeof entry.bin === 'string' && entry.bin.trim()) {
     const bin = entry.bin.trim();
@@ -97,14 +103,101 @@ function normalizeGateEntry(entry) {
       typeof entry.label === 'string' && entry.label.trim()
         ? entry.label.trim()
         : [bin, ...args].join(' ');
-    return { bin, args, label };
+    const fixHint =
+      typeof entry.fixHint === 'string' && entry.fixHint.trim()
+        ? entry.fixHint.trim()
+        : defaultHint;
+    return {
+      bin,
+      args,
+      label,
+      ...(fixHint ? { fixHint } : {}),
+    };
   }
   return null;
 }
 
-function parseGateSpecs(rawGate) {
+function parseGateSpecs(rawGate, inheritedFixHint = '') {
   if (!Array.isArray(rawGate)) return [];
-  return rawGate.map(normalizeGateEntry).filter(Boolean);
+  return rawGate.map((entry) => normalizeGateEntry(entry, inheritedFixHint)).filter(Boolean);
+}
+
+function globToRegExp(pattern) {
+  const normalized = String(pattern || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  let regex = '^';
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i];
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        if (normalized[i + 2] === '/') {
+          regex += '(?:.*/)?';
+          i += 2;
+        } else {
+          regex += '.*';
+          i += 1;
+        }
+      } else {
+        regex += '[^/]*';
+      }
+    } else if (ch === '?') {
+      regex += '[^/]';
+    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
+      regex += `\\${ch}`;
+    } else {
+      regex += ch;
+    }
+  }
+  regex += '$';
+  return new RegExp(regex);
+}
+
+function parseScopedGates(rawScoped) {
+  if (!Array.isArray(rawScoped)) return [];
+  const rules = [];
+  for (const item of rawScoped) {
+    if (!item || typeof item !== 'object') continue;
+    const rawPatterns = Array.isArray(item.match)
+      ? item.match.filter((p) => typeof p === 'string' && p.trim())
+      : typeof item.match === 'string' && item.match.trim()
+        ? [item.match.trim()]
+        : [];
+    if (rawPatterns.length === 0) continue;
+    const fixHint = typeof item.fixHint === 'string' ? item.fixHint.trim() : '';
+    const specs = parseGateSpecs(item.run, fixHint);
+    if (specs.length === 0) continue;
+    rules.push({
+      matchers: rawPatterns.map(globToRegExp),
+      specs,
+    });
+  }
+  return rules;
+}
+
+function resolveMatchingScopedSpecs(scopedRules, changedFiles) {
+  if (!scopedRules.length || !changedFiles.length) return [];
+  const matched = [];
+  const seen = new Set();
+  for (const rule of scopedRules) {
+    const hits = changedFiles.some((file) => rule.matchers.some((re) => re.test(file)));
+    if (!hits) continue;
+    for (const spec of rule.specs) {
+      const key = JSON.stringify([spec.bin, spec.args]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      matched.push(spec);
+    }
+  }
+  return matched;
+}
+
+function extractChangedFilesFromSnapshot(snapshot) {
+  if (!snapshot?.ok || !Array.isArray(snapshot.entries)) return [];
+  const files = new Set();
+  for (const entry of snapshot.entries) {
+    if (entry?.file) files.add(String(entry.file).replace(/\\/g, '/'));
+    if (entry?.origFile) files.add(String(entry.origFile).replace(/\\/g, '/'));
+  }
+  return [...files];
 }
 
 function readJsonSafeSync(filePath) {
@@ -205,8 +298,9 @@ async function resolveGatePlan(cwd, gateField = 'gate') {
   const field = gateField === 'verify' ? 'verify' : 'gate';
   const repoConfig = await readJsonFile(path.join(cwd, '.sdd-forge.json'));
   const repoGate = parseGateSpecs(repoConfig?.[field]);
-  if (repoGate.length > 0) {
-    return { ok: true, specs: repoGate };
+  const repoScoped = field === 'gate' ? parseScopedGates(repoConfig?.scopedGates) : [];
+  if (repoGate.length > 0 || repoScoped.length > 0) {
+    return { ok: true, specs: repoGate, scopedRules: repoScoped };
   }
 
   const pkg = await readJsonFile(path.join(cwd, 'package.json'));
@@ -215,8 +309,9 @@ async function resolveGatePlan(cwd, gateField = 'gate') {
   }
 
   const pkgGate = parseGateSpecs(pkg?.sddForge?.[field]);
-  if (pkgGate.length > 0) {
-    return { ok: true, specs: pkgGate };
+  const pkgScoped = field === 'gate' ? parseScopedGates(pkg?.sddForge?.scopedGates) : [];
+  if (pkgGate.length > 0 || pkgScoped.length > 0) {
+    return { ok: true, specs: pkgGate, scopedRules: pkgScoped };
   }
 
   if (field === 'verify') {
@@ -228,7 +323,7 @@ async function resolveGatePlan(cwd, gateField = 'gate') {
   }
 
   const runner = await detectRunner(cwd, pkg);
-  return { ok: true, specs: [{ ...runner, label: 'lint:boundaries' }] };
+  return { ok: true, specs: [{ ...runner, label: 'lint:boundaries' }], scopedRules: [] };
 }
 
 function evaluateCounterGate({ hasCodeChanges, contentHash, stateStore, turnPhase, maxContinues }) {
@@ -264,6 +359,7 @@ function finalizeFailureResult({
   res,
   bin,
   label,
+  fixHint = '',
   stateStore,
   turnPhase,
   effectiveCount,
@@ -311,9 +407,10 @@ function finalizeFailureResult({
     nextCount >= maxContinues
       ? `已达 ${maxContinues} 轮上限，停止沿同一前提盲修：先用一句话写出前 ${maxContinues} 轮共享的隐含前提并推翻它，或直接 /rewind`
       : `请修复后重跑；满 ${maxContinues} 轮仍失败请先推翻共享前提或 /rewind`;
+  const hintLine = fixHint ? `\n修复指引：${fixHint}` : '';
   const message = excerpt
-    ? `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，${guidance}）：\n${excerpt}`
-    : `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，${guidance}）。`;
+    ? `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，${guidance}）：${hintLine}\n${excerpt}`
+    : `[SDD Forge] ${stepName} 未通过（第 ${nextCount}/${maxContinues} 次拦截，${guidance}）。${hintLine}`;
 
   return {
     decision: 'continue',
@@ -321,6 +418,7 @@ function finalizeFailureResult({
     reason: message,
     detail: message,
     runner: bin,
+    ...(fixHint ? { fixHint } : {}),
     count: nextCount,
     maxContinues,
     contentHash,
@@ -378,7 +476,7 @@ export async function evaluateStopGate({
   const effectiveMaxContinues = resolveMaxContinues(maxContinues);
 
   const snap = forceGate
-    ? { ok: true, hasEffectiveCodeChanges: true, contentHash: 'ci-force-gate' }
+    ? snapshot || { ok: true, entries: [], hasEffectiveCodeChanges: true, contentHash: 'ci-force-gate' }
     : snapshot || (await readWorkingTreeSnapshot(cwd, { includeFingerprint: true, timeoutMs: 3000 }));
   const hasCodeChanges = forceGate ? true : snap.ok ? snap.hasEffectiveCodeChanges : true;
   const contentHash = snap.ok ? snap.contentHash : '';
@@ -391,8 +489,21 @@ export async function evaluateStopGate({
   });
   if (gate.done) return gate.result;
 
-  let lastBin = gatePlan.specs[0].bin;
-  for (const spec of gatePlan.specs) {
+  const changedFiles = extractChangedFilesFromSnapshot(snap);
+  const scopedSpecs = resolveMatchingScopedSpecs(gatePlan.scopedRules || [], changedFiles);
+  const effectiveSpecs = [...gatePlan.specs, ...scopedSpecs];
+  if (effectiveSpecs.length === 0) {
+    effectiveStore.clear();
+    return {
+      decision: 'allow',
+      status: 'no-scoped-match',
+      reason: 'no-scoped-match',
+      contentHash: gate.contentHash,
+    };
+  }
+
+  let lastBin = effectiveSpecs[0].bin;
+  for (const spec of effectiveSpecs) {
     lastBin = spec.bin;
     const res = await runGateStep(spec, cwd, commandRunner, commandTimeoutMs);
     if (res.error || res.status !== 0) {
@@ -400,6 +511,7 @@ export async function evaluateStopGate({
         res,
         bin: spec.bin,
         label: spec.label,
+        fixHint: spec.fixHint || '',
         stateStore: effectiveStore,
         turnPhase: phase,
         effectiveCount: gate.effectiveCount,
@@ -411,5 +523,12 @@ export async function evaluateStopGate({
   }
 
   effectiveStore.clear();
-  return { decision: 'allow', status: 'passed', reason: 'passed', runner: lastBin, contentHash: gate.contentHash };
+  return {
+    decision: 'allow',
+    status: 'passed',
+    reason: 'passed',
+    runner: lastBin,
+    scopedCount: scopedSpecs.length,
+    contentHash: gate.contentHash,
+  };
 }

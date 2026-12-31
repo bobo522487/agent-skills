@@ -1,9 +1,11 @@
 // Unified terminal & CI verification command: runs deterministic review-scope scoring,
-// ADR-0006 prose budget audit, the fail-fast physical stop-gate, and optional L4/L5 verify commands.
+// ADR-0006 prose budget audit, active spec readiness/traceability audit,
+// the fail-fast physical stop-gate (including scopedGates), and optional L4/L5 verify commands.
 
 import { readWorkingTreeSnapshot } from '../core/lib/git-status.mjs';
 import { auditProseBudget } from '../core/prose-audit.mjs';
 import { computeReviewScope } from '../core/review-scope.mjs';
+import { auditActiveSpecs } from '../core/spec-audit.mjs';
 import { createMemoryStateStore, evaluateStopGate } from '../core/stop-gate.mjs';
 
 const ROUTE_LABELS = Object.freeze({
@@ -25,7 +27,15 @@ export async function runCheck(
   });
   const scope = await computeReviewScope(cwd, { withDiff, snapshot });
   if (scope.error) {
-    return { ok: false, cwd, scope, gate: null, prose: null, ...(verify ? { verify: null } : {}) };
+    return {
+      ok: false,
+      cwd,
+      scope,
+      gate: null,
+      prose: null,
+      spec: null,
+      ...(verify ? { verify: null } : {}),
+    };
   }
 
   let gate = { decision: 'allow', status: 'skipped', reason: 'skipped' };
@@ -42,6 +52,7 @@ export async function runCheck(
   }
 
   const prose = auditProseBudget(cwd);
+  const spec = auditActiveSpecs(cwd);
 
   let verifyResult = null;
   if (verify) {
@@ -59,19 +70,26 @@ export async function runCheck(
 
   const missingGateInCi = ci && gate.status === 'unconfigured';
   const verifyFailed = Boolean(verifyResult && verifyResult.decision === 'continue');
-  const ok = !scope.error && gate.decision !== 'continue' && !missingGateInCi && prose.ok && !verifyFailed;
+  const ok =
+    !scope.error &&
+    gate.decision !== 'continue' &&
+    !missingGateInCi &&
+    prose.ok &&
+    spec.ok &&
+    !verifyFailed;
   return {
     ok,
     cwd,
     scope,
     gate,
     prose,
+    spec,
     ...(verify ? { verify: verifyResult } : {}),
   };
 }
 
 export function formatCheckReport(result) {
-  const { ok, scope, gate, prose, verify } = result;
+  const { ok, scope, gate, prose, spec, verify } = result;
   if (scope?.error) {
     return `✗ sdd-forge check 失败：${scope.error}\n`;
   }
@@ -102,12 +120,15 @@ export function formatCheckReport(result) {
     lines.push('  物理门禁：未配置（可运行 sdd-forge init 自动探测并生成 .sdd-forge.json）');
   } else if (gate.status === 'no-code-changes') {
     lines.push('  物理门禁：跳过（无有效源码改动）');
+  } else if (gate.status === 'no-scoped-match') {
+    lines.push('  物理门禁：PASS（无命中路径级门禁）');
   } else if (gate.status === 'runner-error') {
     lines.push(`  物理门禁：跳过（执行器异常：${gate.error || 'unknown error'}）`);
   } else if (gate.status === 'bypassed') {
     lines.push(`  物理门禁：已跳过（${gate.bypassReason || 'bypassed'}）`);
   } else {
-    lines.push(`  物理门禁：PASS（${gate.status || 'passed'}）`);
+    const scopedNote = gate.scopedCount > 0 ? `，含 ${gate.scopedCount} 条路径门禁` : '';
+    lines.push(`  物理门禁：PASS（${gate.status || 'passed'}${scopedNote}）`);
   }
 
   if (prose) {
@@ -116,6 +137,24 @@ export function formatCheckReport(result) {
     } else {
       lines.push(`  文档预算：FAIL（${prose.violations.length} 项违规）`);
       for (const v of prose.violations) {
+        lines.push(`    - ${v.message}`);
+      }
+    }
+  }
+
+  if (spec) {
+    if (spec.activeCount === 0) {
+      lines.push('  规格传感：跳过（无活跃变更包）');
+    } else if (spec.ok) {
+      const warnSuffix =
+        spec.warnings.length > 0 ? `，${spec.warnings.length} 项追踪警告` : '';
+      lines.push(`  规格传感：PASS（${spec.activeCount} 个活跃变更包${warnSuffix}）`);
+      for (const w of spec.warnings) {
+        lines.push(`    ! ${w.message}`);
+      }
+    } else {
+      lines.push(`  规格传感：FAIL（${spec.violations.length} 项违规）`);
+      for (const v of spec.violations) {
         lines.push(`    - ${v.message}`);
       }
     }

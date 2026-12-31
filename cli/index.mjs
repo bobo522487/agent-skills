@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// sdd-forge zero-dep ESM CLI: init, check, install, uninstall, doctor.
+// sdd-forge zero-dep ESM CLI: init, change, check, audit, install, uninstall, doctor.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +8,8 @@ import { parseArgs as nodeParseArgs } from 'node:util';
 import { archiveChangePacket, createChangePacket, listChangePackets } from '../core/change-packet.mjs';
 import { scaffoldDocs } from '../core/doc-contract.mjs';
 import { isMainModule } from '../core/lib/entrypoint.mjs';
+import { requireRepoRoot } from '../core/lib/git-status.mjs';
+import { auditRepository, formatAuditReport } from '../core/repo-audit.mjs';
 import { formatCheckReport, runCheck } from './check.mjs';
 import {
   HOST_ADAPTERS,
@@ -25,8 +27,9 @@ const HOST_UNION = [...HOST_NAMES, 'all'].join('|');
 const USAGE =
   'Usage:\n' +
   '  sdd-forge init [--cwd <dir>] [--dry-run]\n' +
-  '  sdd-forge change <new <name> [--bugfix]|status|archive <name> [--force]> [--cwd <dir>]\n' +
+  '  sdd-forge change <new <name> [--bugfix]|status|archive <name> [--force] [--allow-stale-spec]> [--cwd <dir>]\n' +
   '  sdd-forge check [--cwd <dir>] [--json] [--with-diff] [--skip-gate] [--verify] [--ci]\n' +
+  '  sdd-forge audit [--cwd <dir>] [--json] [--stale-days <days>]\n' +
   `  sdd-forge install [--host ${HOST_UNION}] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run]\n` +
   `  sdd-forge uninstall [--host ${HOST_UNION}] [--profile <name>] [--dry-run]\n` +
   `  sdd-forge doctor [--host ${HOST_UNION}] [--profile <name>] [--fix] [--check-update]\n` +
@@ -83,6 +86,7 @@ const COMMANDS = {
       cwd: { type: 'string' },
       bugfix: { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
+      'allow-stale-spec': { type: 'boolean', default: false },
     },
     parse(values, base, positionals = []) {
       const rawCwd = requireNonEmptyFlag(values, 'cwd');
@@ -105,6 +109,9 @@ const COMMANDS = {
         if (values.force && subcmd !== 'archive') {
           throw new CliUsageError('Option "--force" is only supported for "change archive"');
         }
+        if (values['allow-stale-spec'] && subcmd !== 'archive') {
+          throw new CliUsageError('Option "--allow-stale-spec" is only supported for "change archive"');
+        }
       }
       return {
         subcmd,
@@ -112,6 +119,7 @@ const COMMANDS = {
         cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
         bugfix: Boolean(values.bugfix),
         force: Boolean(values.force),
+        allowStaleSpec: Boolean(values['allow-stale-spec']),
         ...base,
       };
     },
@@ -122,7 +130,10 @@ const COMMANDS = {
       if (opts.subcmd === 'status') {
         return listChangePackets(opts.cwd);
       }
-      return archiveChangePacket(opts.cwd, opts.name, { force: opts.force });
+      return archiveChangePacket(opts.cwd, opts.name, {
+        force: opts.force,
+        allowStaleSpec: opts.allowStaleSpec,
+      });
     },
   },
   init: {
@@ -172,6 +183,35 @@ const COMMANDS = {
         verify: opts.verify,
         ci: opts.ci,
       });
+    },
+  },
+  audit: {
+    options: {
+      ...GLOBAL_OPTIONS,
+      cwd: { type: 'string' },
+      json: { type: 'boolean', default: false },
+      'stale-days': { type: 'string' },
+    },
+    parse(values, base) {
+      const rawCwd = requireNonEmptyFlag(values, 'cwd');
+      const rawStaleDays = requireNonEmptyFlag(values, 'stale-days');
+      let staleDays;
+      if (rawStaleDays !== undefined) {
+        if (!/^\d+$/.test(rawStaleDays) || Number.parseInt(rawStaleDays, 10) <= 0) {
+          throw new CliUsageError(`Invalid --stale-days value "${rawStaleDays}" (expected positive integer)`);
+        }
+        staleDays = Number.parseInt(rawStaleDays, 10);
+      }
+      return {
+        cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
+        json: Boolean(values.json),
+        staleDays,
+        ...base,
+      };
+    },
+    async run(opts) {
+      const repoRoot = await requireRepoRoot(opts.cwd, 'audit');
+      return auditRepository(repoRoot, { staleDays: opts.staleDays });
     },
   },
   install: {
@@ -366,6 +406,15 @@ async function main() {
       process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     } else {
       process.stdout.write(formatCheckReport(output));
+    }
+    if (!output.ok) process.exitCode = 1;
+    return;
+  }
+  if (cmd === 'audit') {
+    if (opts.json) {
+      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
+    } else {
+      process.stdout.write(formatAuditReport(output));
     }
     if (!output.ok) process.exitCode = 1;
     return;
