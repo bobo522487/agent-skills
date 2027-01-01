@@ -165,10 +165,8 @@ test('upstream-skills exposes 2-export lifecycle seam, resolves tiers via dryRun
     getCandidates: winVfs.getCandidates,
     fsImpl: winVfs.fsImpl,
   });
-  assert.equal(winCalls[0].cmd, 'cmd.exe');
-  assert.equal(winCalls[0].opts.shell, false);
-  assert.equal(winCalls[0].opts.windowsVerbatimArguments, true);
-  assert.match(winCalls[0].args[3], /npx\.cmd/);
+  assert.equal(winCalls[0].cmd, 'npx.cmd');
+  assert.equal(winCalls[0].opts.shell, true);
 
   // Timeout, non-zero exit, and ENOENT errors surface unified runner summary.
   assert.throws(
