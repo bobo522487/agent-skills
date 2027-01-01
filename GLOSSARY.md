@@ -24,7 +24,7 @@
 显式声明 `disable-model-invocation: true`、仅在用户或路由显式调用时加载、未调用时零上下文消耗的增强或治理类技能（如 `reframe`、`sharpen`、`create-verification`、`correct`、`no-prose`）。_Avoid_: 辅助技能、插件技能
 
 ## 行为补丁（Behavior Patch）
-安装期通过 `core/lib/frontmatter.mjs` 仅对最小闭环核心（`grill-with-docs`、`implement`）的安装副本移除 `disable-model-invocation` 并做写后断言；上游源文件与所有「按需工具技能」零改动。_Avoid_: 上游魔改、全量自动触发
+安装期仅对最小闭环核心（`grill-with-docs`、`implement`）的安装副本移除 `SKILL.md` 的 `disable-model-invocation`（Codex 宿主同步保留 `agents/openai.yaml` 并将 `allow_implicit_invocation` 置为 `true`）并做写后断言；上游源文件与所有「按需工具技能」零改动。_Avoid_: 上游魔改、全量自动触发
 
 ## 物理门禁（Physical Gate）
 能触发编译或 CI 红灯的确定性约束（静态类型、Lint、边界检查、自动化测试），优先级严格高于自然语言提醒。

@@ -11,7 +11,7 @@
 - **双入口 `/grill-with-docs` → `/implement`**：
   - 涉及**状态机迁移、并发竞态、高危路径、跨模块契约变更**或边界未明时，先走 `/grill-with-docs` 对抗式盘问；仅在用户明确回复「开工 / 可以」后进入 `/implement`。
   - 边界清晰且无上述风险的常规改动直接进入 `/implement`。
-  - 审查路由阈值：`≤3` 单轴、`4–6` 双轴、`≥7` 或高危双轴（详见 `/review-router` 与 `sdd` 技能）。
+  - 审查路由：`/review-router` 按复杂度门控（`≤3` 单轴、`4–6` 双轴、`≥7` 或高危双轴），中/高复杂度放行执行上游 `code-review`（详见 `/review-router` 与 `sdd` 技能）。
 
 ## 3. 写后门禁
 - 仅在 `Stop` 钩子自动执行一次门禁（`.sdd-forge.json` `gate` → `package.json#sddForge.gate` → `lint:boundaries`），无每步 `PostToolUse` 阻塞；检测到 `agy-fast` 时由同轮内联校验接管。

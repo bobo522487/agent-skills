@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { HOST_ADAPTERS } from '../cli/hosts/index.mjs';
 import { CliUsageError, parseCliArgs } from '../cli/index.mjs';
 import * as upstreamSkillsMod from '../cli/upstream-skills.mjs';
 import {
@@ -27,10 +28,17 @@ test('upstream-skills exposes 2-export lifecycle seam, resolves tiers via dryRun
     'auditUpstreamSkills',
     'installUpstreamSkills',
   ]);
-  assert.equal(CORE_SKILLS.length, 5);
-  assert.equal(PLANNING_SKILLS.length, 3);
-  assert.equal(EXTRA_SKILLS.length, 5);
+  assert.equal(CORE_SKILLS.length, 7);
+  assert.equal(CORE_SKILLS.includes('grilling'), true);
+  assert.equal(CORE_SKILLS.includes('code-review'), true);
+  assert.equal(PLANNING_SKILLS.length, 5);
+  assert.equal(PLANNING_SKILLS.includes('wayfinder'), true);
+  assert.equal(PLANNING_SKILLS.includes('implement-spec'), true);
+  assert.equal(EXTRA_SKILLS.length, 8);
   assert.equal(EXTRA_SKILLS.includes('handoff'), true);
+  assert.equal(EXTRA_SKILLS.includes('pr'), true);
+  assert.equal(EXTRA_SKILLS.includes('prototype'), true);
+  assert.equal(EXTRA_SKILLS.includes('research'), true);
   assert.equal(AUTO_INVOKE_SKILLS.length, 2);
 
   // Tier resolution through both install seams in dryRun mode.
@@ -567,4 +575,63 @@ test('installUpstreamSkills validates transport, infers git/npx/local cleanly, a
     dryRun: true,
     offline: true,
   });
+});
+
+test('codex host preserves and patches agents/openai.yaml for AUTO_INVOKE_SKILLS only, while doctor --fix repairs drift', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-forge-codex-yaml-'));
+  try {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const codexHome = path.join(tmp, 'codex-home');
+    const claudeHome = path.join(tmp, 'claude-home');
+    const codexEnv = { CODEX_HOME: codexHome };
+    const claudeEnv = { CLAUDE_CONFIG_DIR: claudeHome };
+
+    // 1. Non-Codex host continues skipping agents/openai.yaml
+    HOST_ADAPTERS.claude.install(repoRoot, { offline: true, env: claudeEnv });
+    assert.equal(
+      fs.existsSync(path.join(claudeHome, 'skills', 'grill-with-docs', 'agents', 'openai.yaml')),
+      false
+    );
+
+    // 2. Codex host preserves agents/openai.yaml and enables allow_implicit_invocation only on AUTO_INVOKE_SKILLS
+    HOST_ADAPTERS.codex.install(repoRoot, { offline: true, env: codexEnv });
+    for (const skill of CORE_SKILLS) {
+      const yamlPath = path.join(codexHome, 'skills', skill, 'agents', 'openai.yaml');
+      assert.equal(fs.existsSync(yamlPath), true, `expected ${skill} openai.yaml to exist`);
+      const yaml = fs.readFileSync(yamlPath, 'utf8');
+      if (AUTO_INVOKE_SKILLS.includes(skill)) {
+        assert.match(yaml, /allow_implicit_invocation:\s*true/);
+        assert.doesNotMatch(yaml, /allow_implicit_invocation:\s*false/);
+      } else {
+        const srcYaml = fs.readFileSync(
+          path.join(repoRoot, 'cli', 'fallback-skills', skill, 'agents', 'openai.yaml'),
+          'utf8'
+        );
+        assert.equal(yaml, srcYaml, `expected non-auto-invoke ${skill} openai.yaml to remain verbatim`);
+      }
+    }
+
+    const healthyReport = HOST_ADAPTERS.codex.doctor(codexEnv);
+    assert.equal(healthyReport.healthy, true);
+
+    // 3. Simulate upstream drift reverting grill-with-docs/agents/openai.yaml to false -> doctor detects & --fix repairs
+    const grillYamlPath = path.join(codexHome, 'skills', 'grill-with-docs', 'agents', 'openai.yaml');
+    fs.writeFileSync(
+      grillYamlPath,
+      fs.readFileSync(grillYamlPath, 'utf8').replace('allow_implicit_invocation: true', 'allow_implicit_invocation: false'),
+      'utf8'
+    );
+    const drifted = HOST_ADAPTERS.codex.doctor(codexEnv);
+    assert.equal(drifted.healthy, false);
+    assert.equal(
+      drifted.upstreamSkillIssues.some((i) => i.skill === 'grill-with-docs' && i.status === 'unpatched-codex'),
+      true
+    );
+
+    const repaired = HOST_ADAPTERS.codex.doctor(codexEnv, { fix: true, repoRoot });
+    assert.equal(repaired.healthy, true);
+    assert.match(fs.readFileSync(grillYamlPath, 'utf8'), /allow_implicit_invocation:\s*true/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

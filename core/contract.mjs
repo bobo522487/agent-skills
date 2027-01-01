@@ -19,14 +19,16 @@ export const CORE_DOCS = Object.freeze([
 ]);
 
 export const UPSTREAM_REPO = 'mattpocock/skills';
-export const UPSTREAM_REF = '9169c92c5e536f285f006f878095963b4afc675e';
+export const UPSTREAM_REF = '558baad362af1352fb24c7998d758ba15ed8d581';
 
 // Default minimal closed-loop protocol skills: Dual Entry + direct runtime dependencies.
 export const CORE_SKILLS = Object.freeze([
   'grill-with-docs',
+  'grilling',
   'domain-modeling',
   'implement',
   'tdd',
+  'code-review',
   'codebase-design',
 ]);
 
@@ -35,6 +37,8 @@ export const PLANNING_SKILLS = Object.freeze([
   'setup-matt-pocock-skills',
   'to-spec',
   'to-tickets',
+  'wayfinder',
+  'implement-spec',
 ]);
 
 // Optional standalone engineering tools (--with-extras): debugging, handoff, architecture deepening, and retro.
@@ -42,6 +46,9 @@ export const EXTRA_SKILLS = Object.freeze([
   'diagnosing-bugs',
   'handoff',
   'improve-codebase-architecture',
+  'pr',
+  'prototype',
+  'research',
   'retro',
   'writing-for-agents',
 ]);

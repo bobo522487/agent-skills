@@ -128,6 +128,7 @@ export function createSkillHostAdapter({
   defaultRelConfigDir,
   defaultRelSkillsDir,
   disallowMjs = false,
+  preserveCodexMetadata = false,
   transformSkillDir,
 }) {
   const configDirs = Array.isArray(candidateRelConfigDirs) && candidateRelConfigDirs.length > 0
@@ -244,6 +245,7 @@ export function createSkillHostAdapter({
           fallbackOnError: !strictUpstream,
           upstreamSourceDir,
           upstreamRef,
+          preserveCodexMetadata,
           ...(typeof transformSkillDir === 'function' ? { transformSkillDir } : {}),
           env,
           spawn,
@@ -336,6 +338,7 @@ export function createSkillHostAdapter({
     const upstreamAudit = auditUpstreamSkills({
       env,
       fix,
+      checkCodexMetadata: preserveCodexMetadata,
       getCandidates: (skill) => [path.join(skillsRoot, skill, 'SKILL.md')],
       ...(disallowMjs
         ? {
