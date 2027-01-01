@@ -12,6 +12,7 @@ import { auditUpstreamSkills, installUpstreamSkills } from '../upstream-skills.m
 import { hasCommandOnPath } from './env-probe.mjs';
 
 const SKILL_NAME = 'sdd-forge';
+const ROUTER_SKILL_NAME = 'sdd';
 const CORE_SCRIPT_FILES = Object.freeze([
   'change-packet.mjs',
   'contract.mjs',
@@ -54,6 +55,20 @@ function collectMjsFiles(dir, rootDir = dir) {
     }
   }
   return found.sort();
+}
+
+function installRouterSkill(repoRoot, skillsRoot, { renameSync = fs.renameSync, rmSync = fs.rmSync } = {}) {
+  const srcDir = path.join(repoRoot, 'shared', 'skills', ROUTER_SKILL_NAME);
+  if (!fs.existsSync(path.join(srcDir, 'SKILL.md'))) return false;
+  const destDir = path.join(skillsRoot, ROUTER_SKILL_NAME);
+  atomicReplaceDir(
+    destDir,
+    (tmpDir) => {
+      copyDir(srcDir, tmpDir);
+    },
+    { renameSync, rmSync }
+  );
+  return true;
 }
 
 function installNativeOnDemandSkills(repoRoot, skillsRoot, { renameSync = fs.renameSync, rmSync = fs.rmSync } = {}) {
@@ -228,6 +243,11 @@ export function createSkillHostAdapter({
       { renameSync, rmSync }
     );
 
+    installRouterSkill(repoRoot, skillsRoot, {
+      renameSync,
+      rmSync,
+    });
+
     const installedNativeSkills = installNativeOnDemandSkills(repoRoot, skillsRoot, {
       renameSync,
       rmSync,
@@ -259,6 +279,7 @@ export function createSkillHostAdapter({
       skillsRoot,
       installed: true,
       skillName: SKILL_NAME,
+      routerSkill: ROUTER_SKILL_NAME,
       nativeOnDemandSkills: installedNativeSkills,
       upstreamSkills: upstreamRes ? upstreamRes.installed : [],
       ...(upstreamRes?.fallback === 'offline'
@@ -276,7 +297,8 @@ export function createSkillHostAdapter({
   function uninstall({ dryRun = false, env = process.env } = {}) {
     const skillsRoot = resolveSkillsRoot(env);
     const targetDir = resolveSkillDir(env);
-    const existed = fs.existsSync(targetDir);
+    const routerDir = path.join(skillsRoot, ROUTER_SKILL_NAME);
+    const existed = fs.existsSync(targetDir) || fs.existsSync(routerDir);
     if (dryRun) {
       return {
         host: name,
@@ -287,6 +309,7 @@ export function createSkillHostAdapter({
       };
     }
     safeRemove(targetDir);
+    safeRemove(routerDir);
     for (const skill of NATIVE_ON_DEMAND_SKILLS) {
       safeRemove(path.join(skillsRoot, skill));
     }
@@ -351,6 +374,13 @@ export function createSkillHostAdapter({
       fixed.push(...upstreamAudit.fixed);
     }
 
+    let routerSkillInstalled = fs.existsSync(path.join(skillsRoot, ROUTER_SKILL_NAME, 'SKILL.md'));
+    if (fix && opts?.repoRoot && !routerSkillInstalled) {
+      installRouterSkill(opts.repoRoot, skillsRoot);
+      fixed.push({ target: ROUTER_SKILL_NAME, status: 'rebuilt' });
+      routerSkillInstalled = fs.existsSync(path.join(skillsRoot, ROUTER_SKILL_NAME, 'SKILL.md'));
+    }
+
     const skillInstalled = missingFiles.length === 0 && disallowedMjsFiles.length === 0;
     const nativeSkillsHealthy = nativeAudit.healthy;
     const upstreamSkillsInstalled = upstreamAudit.healthy;
@@ -358,9 +388,10 @@ export function createSkillHostAdapter({
     return {
       host: name,
       skillInstalled,
+      routerSkillInstalled,
       nativeSkillsHealthy,
       upstreamSkillsInstalled,
-      healthy: skillInstalled && nativeSkillsHealthy && upstreamSkillsInstalled,
+      healthy: skillInstalled && routerSkillInstalled && nativeSkillsHealthy && upstreamSkillsInstalled,
       skillDir: targetDir,
       skillsRoot,
       missingFiles,

@@ -519,18 +519,24 @@ test('codebuddyAdapter resolves CODEBUDDY_SKILLS_DIR > CODEBUDDY_HOME > ~/.codeb
     assert.equal(installed.installed, true);
     assert.equal(installed.skillsRoot, path.join(cbHome, '.codebuddy', 'skills'));
     assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd', 'SKILL.md')), true);
     assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'no-prose', 'SKILL.md')), true);
 
+    fs.rmSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd', 'SKILL.md'));
     fs.rmSync(path.join(cbHome, '.codebuddy', 'skills', 'no-prose', 'SKILL.md'));
-    assert.equal(codebuddyAdapter.doctor(cbEnv).nativeSkillsHealthy, false);
+    const broken = codebuddyAdapter.doctor(cbEnv);
+    assert.equal(broken.routerSkillInstalled, false);
+    assert.equal(broken.nativeSkillsHealthy, false);
     const fixed = codebuddyAdapter.doctor(cbEnv, { fix: true, repoRoot: REPO_ROOT });
     assert.equal(fixed.skillInstalled, true);
+    assert.equal(fixed.routerSkillInstalled, true);
     assert.equal(fixed.nativeSkillsHealthy, true);
 
     const removed = codebuddyAdapter.uninstall({ env: cbEnv });
     assert.equal(removed.uninstalled, true);
     assert.equal(removed.wasInstalled, true);
     assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge')), false);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd')), false);
 
     const customHome = path.join(tmp, 'custom-cb-home');
     assert.equal(

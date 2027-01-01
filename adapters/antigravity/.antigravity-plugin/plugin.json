@@ -2,7 +2,7 @@
   "name": "sdd-forge",
   "displayName": "SDD Forge (Antigravity Adapter)",
   "description": "Kernel-decoupled SDD workflow for Antigravity: deterministic core hooks, physically read-only reviewers, and static doc contract.",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "author": "bobo522487",
   "homepage": "https://github.com/bobo522487/agent-skills",
   "repository": "https://github.com/bobo522487/agent-skills",

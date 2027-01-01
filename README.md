@@ -9,10 +9,10 @@
 日常上手只需 **2 步**（全局装一次 CLI，进任意项目跑 `sdd init`）：
 
 ```bash
-# 1. 全局安装 sdd CLI（每台机器一次；也可锁 tag：#v0.10.1，或本地 clone 后执行 npm link）
+# 1. 全局安装 sdd CLI（每台机器一次；也可锁 tag：#v0.10.2，或本地 clone 后执行 npm link）
 npm install -g github:bobo522487/agent-skills
 # npm 12+ 默认禁用 git 源（报 EALLOWGIT）时，加 --allow-git=root（若仍拦截则用 --allow-git=all）：
-# npm install -g --allow-git=root github:bobo522487/agent-skills#v0.10.1
+# npm install -g --allow-git=root github:bobo522487/agent-skills#v0.10.2
 
 # 2. 进入目标业务仓库根目录初始化：生成文档契约与门禁，并自动探测本机宿主弹出复选列表按需补装技能包
 sdd init
@@ -26,12 +26,24 @@ sdd init
 ```bash
 sdd install --host codex --with-planning --with-extras
 # 不想全局安装 CLI 时也可用 npx 一次性执行（npm 12+ 需加 --allow-git=root）：
-npx --yes github:bobo522487/agent-skills#v0.10.1 install --host claude --init
+npx --yes github:bobo522487/agent-skills#v0.10.2 install --host claude --init
 ```
 
 默认安装内置核心技能包（含 2 个日常自动触发核心技能 `/grill-with-docs`、`/implement` 与按需工具技能）。常用安装选项：`--with-planning`（规划技能）、`--with-extras`（完整增强技能）、`--with-deep-modules`（TS 深模块技能）、`--with-fast`（Antigravity 正交加速层 `agy-fast`）、`--strict-upstream`（CI 禁止离线降级）、`--dry-run`（仅预览）。
 
-## 日常使用（`sdd` CLI）
+## 日常使用
+
+### 1. 对话内零记忆入口（推荐）
+
+在任意已安装宿主（Antigravity、DSH、Gemini CLI、Claude Code、Cursor、Codex、WorkBuddy、CodeBuddy CLI）中直接输入：
+
+```text
+/sdd <你的需求>
+```
+
+插件会自动读取项目文档并按风险三档分流（极小微调直改 / 明确低风险直进 `/implement` / 复杂高危先 `/grill-with-docs` 盘问），无需记忆底层命令。
+
+### 2. 终端命令行（`sdd` CLI）
 
 所有子命令默认输出精简人类可读摘要，统一支持 `--json` 输出结构化 JSON 供脚本或 Agent 解析：
 
