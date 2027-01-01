@@ -2,6 +2,7 @@
 // detects local hosts, skips when already healthy, prompts interactively on TTY when pending,
 // and silently auto-installs in non-TTY / --yes / --host / --json modes.
 
+import { hasCommandOnPath } from './hosts/env-probe.mjs';
 import { detectAvailableHosts, resolveSelectedHosts } from './hosts/index.mjs';
 import { promptMultiSelect } from './prompt.mjs';
 
@@ -91,15 +92,28 @@ export async function ensureInitHosts({
       : Boolean(process.stdin.isTTY && process.stdout.isTTY);
   const shouldPrompt = interactive && !json && !yes && !host;
 
-  let toInstall = pendingAdapters;
+  const missingCliSet = new Set();
+  if (!host) {
+    for (const adapter of pendingAdapters) {
+      if (adapter.name === 'antigravity' && !hasCommandOnPath('agy', env)) {
+        missingCliSet.add(adapter.name);
+      }
+    }
+  }
+
+  let toInstall = pendingAdapters.filter((adapter) => !missingCliSet.has(adapter.name));
   if (shouldPrompt) {
     const readySet = new Set(readyNames);
-    const items = adapters.map((adapter) => ({
-      value: adapter.name,
-      label: adapter.name,
-      hint: readySet.has(adapter.name) ? '已安装' : '未安装',
-      checked: !readySet.has(adapter.name),
-    }));
+    const items = adapters.map((adapter) => {
+      const isReady = readySet.has(adapter.name);
+      const missingCli = missingCliSet.has(adapter.name);
+      return {
+        value: adapter.name,
+        label: adapter.name,
+        hint: isReady ? '已安装' : missingCli ? '未安装（未找到 agy 命令）' : '未安装',
+        checked: !isReady && !missingCli,
+      };
+    });
     const choice = await promptSelect({
       title: '检测到本机 AI 宿主，请选择要安装/补齐 SDD 技能包的宿主：',
       items,

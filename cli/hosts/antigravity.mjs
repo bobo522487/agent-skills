@@ -134,6 +134,12 @@ function installAntigravityHost(
       return { host: 'antigravity', dryRun: true };
     }
 
+    if (!spawn && !hasCommandOnPath('agy', env)) {
+      throw new Error(
+        '未在 PATH 中找到 agy 命令（Antigravity CLI 未安装或未加入 PATH）；如不使用 Antigravity 可在复选列表中跳过'
+      );
+    }
+
     const validate = run('agy', ['plugin', 'validate', '--strict', tmpDir], { env });
     if (!validate.ok) {
       throw new Error(`agy plugin validate --strict failed:\n${validate.summary}`);

@@ -227,3 +227,38 @@ test('sdd init CLI auto-installs pending host in non-TTY mode and reports alread
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('ensureInitHosts unchecks antigravity when agy CLI is absent on PATH and skips it in non-TTY mode', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-init-agy-nocli-'));
+  try {
+    const fakeHome = path.join(tmp, 'home');
+    fs.mkdirSync(path.join(fakeHome, '.gemini', 'config', 'plugins'), { recursive: true });
+    const env = { PATH: '', HOME: fakeHome, USERPROFILE: fakeHome };
+
+    let promptedItems = null;
+    const interactiveRes = await ensureInitHosts({
+      repoRoot: REPO_ROOT,
+      env,
+      isInteractive: true,
+      promptSelect: async ({ items }) => {
+        promptedItems = items;
+        return { selected: [], cancelled: false };
+      },
+    });
+    assert.equal(interactiveRes.mode, 'skipped');
+    const agyItem = promptedItems.find((i) => i.value === 'antigravity');
+    assert.ok(agyItem);
+    assert.equal(agyItem.checked, false);
+    assert.match(agyItem.hint, /未找到 agy 命令/);
+
+    const nonTtyRes = await ensureInitHosts({
+      repoRoot: REPO_ROOT,
+      env,
+      isInteractive: false,
+    });
+    assert.deepEqual(nonTtyRes.installed, []);
+    assert.equal(nonTtyRes.failures, undefined);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -11,6 +11,24 @@ function resolvePositiveNumber(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
+function quoteWinCmdArg(arg) {
+  const str = String(arg);
+  if (str.length === 0) return '""';
+  if (!/[\s"&<>|^()!%]/.test(str)) return str;
+  return `"${str.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+}
+
+function wrapWinCmdShim(shimCommand, args, env) {
+  const comspec = env?.ComSpec || env?.COMSPEC || 'cmd.exe';
+  const cmdLine = [quoteWinCmdArg(shimCommand), ...args.map(quoteWinCmdArg)].join(' ');
+  return {
+    execCommand: comspec,
+    execArgs: ['/d', '/s', '/c', `"${cmdLine}"`],
+    shell: false,
+    windowsVerbatimArguments: true,
+  };
+}
+
 function resolvePlatformCommand(command, { platform = process.platform, shell } = {}) {
   const explicitShell = typeof shell === 'boolean' ? shell : undefined;
   if (platform === 'win32') {
@@ -110,11 +128,25 @@ export function execFileAsync(
   { cwd, env, timeout = 15000, maxBuffer = DEFAULT_MAX_BUFFER, shell, platform = process.platform } = {}
 ) {
   const { execCommand, shell: resolvedShell } = resolvePlatformCommand(bin, { platform, shell });
+  const useCmdWrap = platform === 'win32' && resolvedShell === true && args.length > 0;
+  const wrapped = useCmdWrap ? wrapWinCmdShim(execCommand, args, env) : null;
+  const finalCmd = wrapped ? wrapped.execCommand : execCommand;
+  const finalArgs = wrapped ? wrapped.execArgs : args;
+  const execOpts = {
+    cwd,
+    env,
+    encoding: 'utf8',
+    timeout,
+    maxBuffer,
+    windowsHide: true,
+    shell: wrapped ? false : resolvedShell,
+  };
+  if (wrapped) execOpts.windowsVerbatimArguments = true;
   return new Promise((resolve) => {
     execFile(
-      execCommand,
-      args,
-      { cwd, env, encoding: 'utf8', timeout, maxBuffer, windowsHide: true, shell: resolvedShell },
+      finalCmd,
+      finalArgs,
+      execOpts,
       (error, stdout = '', stderr = '') => {
         if (!error) {
           resolve({ status: 0, stdout, stderr, error: null });
@@ -154,20 +186,27 @@ export function createCommandRunner({
       shell,
     });
 
+    const useCmdWrap =
+      spawn === spawnSync && platform === 'win32' && resolvedShell === true && args.length > 0;
+    const wrapped = useCmdWrap ? wrapWinCmdShim(execCommand, args, env) : null;
+    const finalCmd = wrapped ? wrapped.execCommand : execCommand;
+    const finalArgs = wrapped ? wrapped.execArgs : args;
+
     const spawnOpts = {
       encoding: 'utf8',
       timeout: effectiveTimeoutMs,
       maxBuffer: effectiveMaxBuffer,
       windowsHide: true,
-      shell: resolvedShell,
+      shell: wrapped ? false : resolvedShell,
     };
+    if (wrapped) spawnOpts.windowsVerbatimArguments = true;
     if (stdio !== undefined) spawnOpts.stdio = stdio;
     if (cwd !== undefined) spawnOpts.cwd = cwd;
     if (env !== undefined) spawnOpts.env = env;
 
     let raw;
     try {
-      raw = spawn(execCommand, args, spawnOpts);
+      raw = spawn(finalCmd, finalArgs, spawnOpts);
     } catch (error) {
       raw = { status: null, signal: null, stdout: '', stderr: '', error };
     }
