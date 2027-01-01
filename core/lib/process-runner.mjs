@@ -11,22 +11,46 @@ function resolvePositiveNumber(value, fallback) {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-function resolvePlatformCommand(command, { platform = process.platform, shell } = {}) {
+function quoteWinCmdArg(arg) {
+  const str = String(arg);
+  if (str.length === 0) return '""';
+  if (!/[\s"&<>|^()!%]/.test(str)) return str;
+  return `"${str.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+}
+
+function wrapWinCmdShim(shimCommand, args, env) {
+  const comspec = env?.ComSpec || env?.COMSPEC || 'cmd.exe';
+  const cmdLine = [quoteWinCmdArg(shimCommand), ...args.map(quoteWinCmdArg)].join(' ');
+  return {
+    execCommand: comspec,
+    execArgs: ['/d', '/s', '/c', `"${cmdLine}"`],
+    shell: false,
+    windowsVerbatimArguments: true,
+  };
+}
+
+function resolvePlatformCommand(command, args = [], { platform = process.platform, shell, env } = {}) {
   const explicitShell = typeof shell === 'boolean' ? shell : undefined;
   if (platform === 'win32') {
     if (/\.(cmd|bat)$/i.test(command)) {
-      return { execCommand: command, shell: explicitShell ?? true };
+      if (explicitShell === false) {
+        return { execCommand: command, execArgs: args, shell: false, windowsVerbatimArguments: false };
+      }
+      return wrapWinCmdShim(command, args, env);
     }
     const lower = command.toLowerCase();
     if (WINDOWS_CMD_SHIMS.has(lower)) {
-      return { execCommand: `${command}.cmd`, shell: explicitShell ?? true };
+      if (explicitShell === false) {
+        return { execCommand: `${command}.cmd`, execArgs: args, shell: false, windowsVerbatimArguments: false };
+      }
+      return wrapWinCmdShim(`${command}.cmd`, args, env);
     }
     if (lower === 'bun') {
-      return { execCommand: 'bun.exe', shell: explicitShell ?? false };
+      return { execCommand: 'bun.exe', execArgs: args, shell: explicitShell ?? false, windowsVerbatimArguments: false };
     }
-    return { execCommand: command, shell: explicitShell ?? false };
+    return { execCommand: command, execArgs: args, shell: explicitShell ?? false, windowsVerbatimArguments: false };
   }
-  return { execCommand: command, shell: explicitShell ?? false };
+  return { execCommand: command, execArgs: args, shell: explicitShell ?? false, windowsVerbatimArguments: false };
 }
 
 function normalizeOutput(value) {
@@ -109,12 +133,19 @@ export function execFileAsync(
   args = [],
   { cwd, env, timeout = 15000, maxBuffer = DEFAULT_MAX_BUFFER, shell, platform = process.platform } = {}
 ) {
-  const { execCommand, shell: resolvedShell } = resolvePlatformCommand(bin, { platform, shell });
+  const {
+    execCommand,
+    execArgs,
+    shell: resolvedShell,
+    windowsVerbatimArguments,
+  } = resolvePlatformCommand(bin, args, { platform, shell, env });
+  const execOpts = { cwd, env, encoding: 'utf8', timeout, maxBuffer, windowsHide: true, shell: resolvedShell };
+  if (windowsVerbatimArguments) execOpts.windowsVerbatimArguments = true;
   return new Promise((resolve) => {
     execFile(
       execCommand,
-      args,
-      { cwd, env, encoding: 'utf8', timeout, maxBuffer, windowsHide: true, shell: resolvedShell },
+      execArgs,
+      execOpts,
       (error, stdout = '', stderr = '') => {
         if (!error) {
           resolve({ status: 0, stdout, stderr, error: null });
@@ -149,9 +180,15 @@ export function createCommandRunner({
 
     const effectiveTimeoutMs = resolvePositiveNumber(timeoutMs, baseTimeoutMs);
     const effectiveMaxBuffer = resolvePositiveNumber(maxBuffer, DEFAULT_MAX_BUFFER);
-    const { execCommand, shell: resolvedShell } = resolvePlatformCommand(command, {
+    const {
+      execCommand,
+      execArgs,
+      shell: resolvedShell,
+      windowsVerbatimArguments,
+    } = resolvePlatformCommand(command, args, {
       platform,
       shell,
+      env,
     });
 
     const spawnOpts = {
@@ -161,13 +198,14 @@ export function createCommandRunner({
       windowsHide: true,
       shell: resolvedShell,
     };
+    if (windowsVerbatimArguments) spawnOpts.windowsVerbatimArguments = true;
     if (stdio !== undefined) spawnOpts.stdio = stdio;
     if (cwd !== undefined) spawnOpts.cwd = cwd;
     if (env !== undefined) spawnOpts.env = env;
 
     let raw;
     try {
-      raw = spawn(execCommand, args, spawnOpts);
+      raw = spawn(execCommand, execArgs, spawnOpts);
     } catch (error) {
       raw = { status: null, signal: null, stdout: '', stderr: '', error };
     }

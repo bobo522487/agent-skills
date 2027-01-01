@@ -92,17 +92,17 @@ test('process-runner exposes minimal 2-export seam, enforces positive default ti
   winRunner('node', ['--version']);
 
   assert.deepEqual(
-    winCalls.map((c) => [c.cmd, c.opts.shell, c.opts.windowsHide]),
+    winCalls.map((c) => [c.cmd, c.args, c.opts.shell, Boolean(c.opts.windowsVerbatimArguments), c.opts.windowsHide]),
     [
-      ['agy.cmd', true, true],
-      ['dsh.cmd', true, true],
-      ['npx.cmd', true, true],
-      ['npm.cmd', true, true],
-      ['pnpm.cmd', true, true],
-      ['yarn.cmd', true, true],
-      ['dsh.cmd', true, true],
-      ['bun.exe', false, true],
-      ['node', false, true],
+      ['cmd.exe', ['/d', '/s', '/c', '"agy.cmd --help"'], false, true, true],
+      ['cmd.exe', ['/d', '/s', '/c', '"dsh.cmd --help"'], false, true, true],
+      ['cmd.exe', ['/d', '/s', '/c', '"npx.cmd --help"'], false, true, true],
+      ['cmd.exe', ['/d', '/s', '/c', '"npm.cmd --help"'], false, true, true],
+      ['cmd.exe', ['/d', '/s', '/c', '"pnpm.cmd --help"'], false, true, true],
+      ['cmd.exe', ['/d', '/s', '/c', '"yarn.cmd --help"'], false, true, true],
+      ['cmd.exe', ['/d', '/s', '/c', '"dsh.cmd status"'], false, true, true],
+      ['bun.exe', ['--version'], false, false, true],
+      ['node', ['--version'], false, false, true],
     ]
   );
 
