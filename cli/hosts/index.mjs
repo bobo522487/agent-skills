@@ -29,6 +29,7 @@ const SKILL_HOST_MANIFEST = Object.freeze([
     envHomeDir: 'CODEX_HOME',
     defaultRelConfigDir: ['.codex'],
     defaultRelSkillsDir: ['.codex', 'skills'],
+    preserveCodexMetadata: true,
   },
   {
     name: 'workbuddy',

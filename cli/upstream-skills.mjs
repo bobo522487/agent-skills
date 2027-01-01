@@ -67,6 +67,25 @@ function stripAutoInvokeGuard(raw, sourceLabel) {
   return { content: next, changed: true };
 }
 
+const CODEX_IMPLICIT_FALSE_RE = /^([ \t]*allow_implicit_invocation\s*:\s*)false([ \t]*(?:#.*)?)$/m;
+
+function hasCodexImplicitDisabled(raw) {
+  return typeof raw === 'string' && CODEX_IMPLICIT_FALSE_RE.test(raw);
+}
+
+function enableCodexImplicitInvocation(raw, sourceLabel) {
+  if (!hasCodexImplicitDisabled(raw)) {
+    return { content: raw, changed: false };
+  }
+  const next = raw.replace(CODEX_IMPLICIT_FALSE_RE, '$1true$2');
+  if (hasCodexImplicitDisabled(next)) {
+    throw new Error(
+      `Codex metadata patch assertion failed for ${sourceLabel}: allow_implicit_invocation still false`
+    );
+  }
+  return { content: next, changed: true };
+}
+
 function planSkillPatch(filePath, readFileSync) {
   const original = readFileSync(filePath, 'utf8');
   const { content: next, changed } = stripAutoInvokeGuard(original, filePath);
@@ -91,18 +110,26 @@ function findUpstreamSkillDir(upstreamRepoDir, skillName) {
   return null;
 }
 
-function copyUpstreamSkillDir(srcDir, destDir, { stripDisableAutoInvoke = false } = {}) {
+function copyUpstreamSkillDir(
+  srcDir,
+  destDir,
+  { stripDisableAutoInvoke = false, preserveCodexMetadata = false } = {}
+) {
   fs.mkdirSync(destDir, { recursive: true });
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    if (entry.name === 'agents') continue; // skip OpenAI Codex metadata
+    if (entry.name === 'agents' && !preserveCodexMetadata) continue;
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     if (entry.isDirectory()) {
-      copyUpstreamSkillDir(srcPath, destPath, { stripDisableAutoInvoke });
+      copyUpstreamSkillDir(srcPath, destPath, { stripDisableAutoInvoke, preserveCodexMetadata });
     } else if (entry.isFile()) {
       if (entry.name === 'SKILL.md' && stripDisableAutoInvoke) {
         const raw = fs.readFileSync(srcPath, 'utf8');
         const { content: next } = stripAutoInvokeGuard(raw, srcPath);
+        fs.writeFileSync(destPath, next, 'utf8');
+      } else if (entry.name === 'openai.yaml' && preserveCodexMetadata && stripDisableAutoInvoke) {
+        const raw = fs.readFileSync(srcPath, 'utf8');
+        const { content: next } = enableCodexImplicitInvocation(raw, srcPath);
         fs.writeFileSync(destPath, next, 'utf8');
       } else {
         fs.copyFileSync(srcPath, destPath);
@@ -177,6 +204,7 @@ function installFromSourceDir({
   skillNames,
   sourceRepoDir,
   autoInvokeSkills = AUTO_INVOKE_SKILLS,
+  preserveCodexMetadata = false,
   transformSkillDir,
   renameSync = fs.renameSync,
   rmSync = fs.rmSync,
@@ -207,7 +235,7 @@ function installFromSourceDir({
     atomicReplaceDir(
       destDir,
       (tmpDir) => {
-        copyUpstreamSkillDir(srcDir, tmpDir, { stripDisableAutoInvoke });
+        copyUpstreamSkillDir(srcDir, tmpDir, { stripDisableAutoInvoke, preserveCodexMetadata });
         if (typeof transformSkillDir === 'function') {
           transformSkillDir({
             skill,
@@ -236,6 +264,7 @@ function installWithOfflineFallback({
   fallbackSourceDir,
   skillsRoot,
   autoInvokeSkills,
+  preserveCodexMetadata = false,
   transformSkillDir,
   renameSync,
   rmSync,
@@ -251,6 +280,7 @@ function installWithOfflineFallback({
     skillNames: available,
     sourceRepoDir: fallbackSourceDir,
     autoInvokeSkills,
+    preserveCodexMetadata,
     transformSkillDir,
     renameSync,
     rmSync,
@@ -281,6 +311,7 @@ export function installUpstreamSkills({
   offline = false,
   fallbackOnError = false,
   autoInvokeSkills = AUTO_INVOKE_SKILLS,
+  preserveCodexMetadata = false,
   upstreamSourceDir,
   fallbackSourceDir = DEFAULT_FALLBACK_DIR,
   upstreamRef = UPSTREAM_REF,
@@ -344,6 +375,7 @@ export function installUpstreamSkills({
             fallbackSourceDir,
             skillsRoot: targetRoot,
             autoInvokeSkills,
+            preserveCodexMetadata,
             transformSkillDir,
             renameSync,
             rmSync,
@@ -362,6 +394,7 @@ export function installUpstreamSkills({
         skillNames: expected,
         sourceRepoDir,
         autoInvokeSkills,
+        preserveCodexMetadata,
         transformSkillDir,
         renameSync,
         rmSync,
@@ -398,6 +431,7 @@ export function installUpstreamSkills({
         fallbackSourceDir,
         skillsRoot: targetRoot,
         autoInvokeSkills,
+        preserveCodexMetadata,
         transformSkillDir,
         renameSync,
         rmSync,
@@ -509,6 +543,7 @@ export function auditUpstreamSkills({
   skillNames = CORE_SKILLS,
   optionalSkillNames = OPTIONAL_SKILLS,
   autoInvokeSkills = AUTO_INVOKE_SKILLS,
+  checkCodexMetadata = false,
   env = process.env,
   getCandidates = (skill) => getSkillCandidateFiles(skill, env),
   validateSkill,
@@ -541,6 +576,15 @@ export function auditUpstreamSkills({
         }
         if (autoInvokeSet.has(skill) && hasFrontmatterKey(raw, 'disable-model-invocation')) {
           issues.push({ skill, status: 'unpatched', file });
+        }
+        if (checkCodexMetadata && autoInvokeSet.has(skill)) {
+          const yamlPath = path.join(path.dirname(file), 'agents', 'openai.yaml');
+          if (io.existsSync(yamlPath)) {
+            const yamlRaw = io.readFileSync(yamlPath, 'utf8');
+            if (hasCodexImplicitDisabled(yamlRaw)) {
+              issues.push({ skill, status: 'unpatched-codex', file: yamlPath });
+            }
+          }
         }
       } catch (err) {
         issues.push({
@@ -588,9 +632,35 @@ export function auditUpstreamSkills({
     });
   }
 
-  const patchedFiles = new Set(fixed.filter((r) => r.status === 'patched').map((r) => r.filePath));
+  const codexIssues = issues.filter((issue) => issue.status === 'unpatched-codex' && issue.file);
+  if (codexIssues.length > 0) {
+    const writeIo = resolveFsHandle(fsImpl, { requireWrite: true });
+    for (const issue of codexIssues) {
+      const raw = writeIo.readFileSync(issue.file, 'utf8');
+      const { content: next, changed } = enableCodexImplicitInvocation(raw, issue.file);
+      if (changed) {
+        writeIo.writeFileSync(issue.file, next, 'utf8');
+        const verify = writeIo.readFileSync(issue.file, 'utf8');
+        if (hasCodexImplicitDisabled(verify)) {
+          throw new Error(`Post-write verification failed for ${issue.file}`);
+        }
+        fixed.push({ skill: issue.skill, filePath: issue.file, status: 'patched-codex' });
+      }
+    }
+  }
+
+  const patchedFiles = new Set(
+    fixed
+      .filter((r) => r.status === 'patched' || r.status === 'patched-codex')
+      .map((r) => r.filePath)
+  );
   const remainingIssues = issues.filter(
-    (issue) => !(issue.status === 'unpatched' && issue.file && patchedFiles.has(issue.file))
+    (issue) =>
+      !(
+        (issue.status === 'unpatched' || issue.status === 'unpatched-codex') &&
+        issue.file &&
+        patchedFiles.has(issue.file)
+      )
   );
 
   return {
