@@ -23,7 +23,7 @@ jobs:
       - name: Verify version parity (tag, package.json, plugin.json)
         shell: bash
         run: |
-          node - <<'EOF'
+          node --input-type=module - <<'EOF'
           import fs from 'node:fs';
           const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
           const plugin = JSON.parse(
