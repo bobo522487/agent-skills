@@ -554,7 +554,7 @@ test('offline fallback installs all 5 CORE_SKILLS with zero git/npx calls and CL
     const parsed = JSON.parse(cliRes.stdout);
     assert.equal(parsed.ok, true);
     assert.deepEqual(parsed.results[0].upstreamSkills, [...CORE_SKILLS]);
-    assert.equal(fs.existsSync(path.join(claudeCfg, 'skills', 'sdd-forge', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(claudeCfg, 'skills', 'sdd', 'SKILL.md')), true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

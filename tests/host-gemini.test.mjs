@@ -52,7 +52,7 @@ test('geminiAdapter installs sdd-forge + minimal CORE_SKILLS atomically, support
     const res = geminiAdapter.install(REPO_ROOT, { env, upstreamSourceDir: fakeUpstream });
     assert.equal(res.host, 'gemini');
     assert.equal(res.installed, true);
-    assert.equal(res.skillName, 'sdd-forge');
+    assert.equal(res.skillName, 'sdd');
     assert.deepEqual(res.upstreamSkills, [...CORE_SKILLS]);
 
     // Verify native on-demand skills are installed with disable-model-invocation: true preserved

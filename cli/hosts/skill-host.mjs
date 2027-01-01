@@ -11,8 +11,8 @@ import { auditNativeOnDemandSkills } from '../../core/prose-audit.mjs';
 import { auditUpstreamSkills, installUpstreamSkills } from '../upstream-skills.mjs';
 import { hasCommandOnPath } from './env-probe.mjs';
 
-const SKILL_NAME = 'sdd-forge';
-const ROUTER_SKILL_NAME = 'sdd';
+const SKILL_NAME = 'sdd';
+const LEGACY_SKILL_NAME = 'sdd-forge';
 const CORE_SCRIPT_FILES = Object.freeze([
   'change-packet.mjs',
   'contract.mjs',
@@ -57,20 +57,6 @@ function collectMjsFiles(dir, rootDir = dir) {
   return found.sort();
 }
 
-function installRouterSkill(repoRoot, skillsRoot, { renameSync = fs.renameSync, rmSync = fs.rmSync } = {}) {
-  const srcDir = path.join(repoRoot, 'shared', 'skills', ROUTER_SKILL_NAME);
-  if (!fs.existsSync(path.join(srcDir, 'SKILL.md'))) return false;
-  const destDir = path.join(skillsRoot, ROUTER_SKILL_NAME);
-  atomicReplaceDir(
-    destDir,
-    (tmpDir) => {
-      copyDir(srcDir, tmpDir);
-    },
-    { renameSync, rmSync }
-  );
-  return true;
-}
-
 function installNativeOnDemandSkills(repoRoot, skillsRoot, { renameSync = fs.renameSync, rmSync = fs.rmSync } = {}) {
   const installed = [];
   for (const skill of NATIVE_ON_DEMAND_SKILLS) {
@@ -92,10 +78,15 @@ function installNativeOnDemandSkills(repoRoot, skillsRoot, { renameSync = fs.ren
 function assembleSkillBundle(repoRoot, destDir) {
   fs.mkdirSync(destDir, { recursive: true });
 
-  // 1. Host-neutral entry SKILL.md
-  fs.copyFileSync(
-    path.join(repoRoot, 'adapters', 'gemini', 'SKILL.md'),
-    path.join(destDir, 'SKILL.md')
+  // 1. Single unified user-facing entry SKILL.md (/sdd)
+  const routerSkillRaw = fs.readFileSync(
+    path.join(repoRoot, 'shared', 'skills', 'sdd', 'SKILL.md'),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(destDir, 'SKILL.md'),
+    routerSkillRaw.replace(/\.\/core\/review-scope\.mjs/g, 'scripts/review-scope.js'),
+    'utf8'
   );
 
   // 2. Deterministic core scripts converted to .js + ESM package.json
@@ -243,10 +234,7 @@ export function createSkillHostAdapter({
       { renameSync, rmSync }
     );
 
-    installRouterSkill(repoRoot, skillsRoot, {
-      renameSync,
-      rmSync,
-    });
+    safeRemove(path.join(skillsRoot, LEGACY_SKILL_NAME));
 
     const installedNativeSkills = installNativeOnDemandSkills(repoRoot, skillsRoot, {
       renameSync,
@@ -279,7 +267,6 @@ export function createSkillHostAdapter({
       skillsRoot,
       installed: true,
       skillName: SKILL_NAME,
-      routerSkill: ROUTER_SKILL_NAME,
       nativeOnDemandSkills: installedNativeSkills,
       upstreamSkills: upstreamRes ? upstreamRes.installed : [],
       ...(upstreamRes?.fallback === 'offline'
@@ -297,8 +284,8 @@ export function createSkillHostAdapter({
   function uninstall({ dryRun = false, env = process.env } = {}) {
     const skillsRoot = resolveSkillsRoot(env);
     const targetDir = resolveSkillDir(env);
-    const routerDir = path.join(skillsRoot, ROUTER_SKILL_NAME);
-    const existed = fs.existsSync(targetDir) || fs.existsSync(routerDir);
+    const legacyDir = path.join(skillsRoot, LEGACY_SKILL_NAME);
+    const existed = fs.existsSync(targetDir) || fs.existsSync(legacyDir);
     if (dryRun) {
       return {
         host: name,
@@ -309,7 +296,7 @@ export function createSkillHostAdapter({
       };
     }
     safeRemove(targetDir);
-    safeRemove(routerDir);
+    safeRemove(legacyDir);
     for (const skill of NATIVE_ON_DEMAND_SKILLS) {
       safeRemove(path.join(skillsRoot, skill));
     }
@@ -374,11 +361,10 @@ export function createSkillHostAdapter({
       fixed.push(...upstreamAudit.fixed);
     }
 
-    let routerSkillInstalled = fs.existsSync(path.join(skillsRoot, ROUTER_SKILL_NAME, 'SKILL.md'));
-    if (fix && opts?.repoRoot && !routerSkillInstalled) {
-      installRouterSkill(opts.repoRoot, skillsRoot);
-      fixed.push({ target: ROUTER_SKILL_NAME, status: 'rebuilt' });
-      routerSkillInstalled = fs.existsSync(path.join(skillsRoot, ROUTER_SKILL_NAME, 'SKILL.md'));
+    const legacyDir = path.join(skillsRoot, LEGACY_SKILL_NAME);
+    if (fix && fs.existsSync(legacyDir)) {
+      safeRemove(legacyDir);
+      fixed.push({ target: LEGACY_SKILL_NAME, status: 'removed-legacy' });
     }
 
     const skillInstalled = missingFiles.length === 0 && disallowedMjsFiles.length === 0;
@@ -388,10 +374,9 @@ export function createSkillHostAdapter({
     return {
       host: name,
       skillInstalled,
-      routerSkillInstalled,
       nativeSkillsHealthy,
       upstreamSkillsInstalled,
-      healthy: skillInstalled && routerSkillInstalled && nativeSkillsHealthy && upstreamSkillsInstalled,
+      healthy: skillInstalled && nativeSkillsHealthy && upstreamSkillsInstalled,
       skillDir: targetDir,
       skillsRoot,
       missingFiles,
