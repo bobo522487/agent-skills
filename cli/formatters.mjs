@@ -28,6 +28,31 @@ export function formatInitReport(report) {
     lines.push(`  物理门禁：${report.gate.reason}`);
   }
 
+  const hosts = report?.hosts;
+  if (hosts) {
+    if (hosts.mode === 'already-ready' && hosts.ready?.length > 0) {
+      lines.push(`  宿主环境：已就绪（${hosts.ready.join(', ')}）`);
+    } else if (hosts.mode === 'dry-run' && hosts.pending?.length > 0) {
+      lines.push(`  宿主环境（dry-run）：待补装 ${hosts.pending.join(', ')}`);
+    } else if (hosts.installed?.length > 0) {
+      lines.push(`  宿主环境：已补装 ${hosts.installed.join(', ')}`);
+      if (hosts.skipped?.length > 0) {
+        lines.push(`  宿主跳过：${hosts.skipped.join(', ')}`);
+      }
+    } else if (hosts.mode === 'skipped' && hosts.reason === 'cancelled') {
+      lines.push('  宿主环境：已跳过（可随时运行 sdd install 补装）');
+    } else if (hosts.mode === 'skipped' && hosts.reason === 'none-selected') {
+      lines.push('  宿主环境：未选择任何宿主（可随时运行 sdd install 补装）');
+    } else if (hosts.mode === 'skipped' && hosts.reason === 'no-install') {
+      lines.push('  宿主环境：已跳过（--no-install）');
+    }
+    if (Array.isArray(hosts.failed) && hosts.failed.length > 0) {
+      for (const item of hosts.failed) {
+        lines.push(`  ! 宿主补装失败（${item.host}）：${item.error}`);
+      }
+    }
+  }
+
   lines.push('  下一步：运行 sdd check 校验文档与门禁，或 sdd change new <name> 创建变更包。');
   return `${lines.join('\n')}\n`;
 }

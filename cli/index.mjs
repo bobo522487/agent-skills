@@ -27,6 +27,7 @@ import {
   resolveHostTargets,
   resolveSelectedHosts as resolveRegistryHosts,
 } from './hosts/index.mjs';
+import { ensureInitHosts } from './init-hosts.mjs';
 import { checkForUpdate } from './update-check.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -35,7 +36,7 @@ const HOST_UNION = [...HOST_NAMES, 'all'].join('|');
 
 const USAGE =
   'Usage:\n' +
-  '  sdd init [--cwd <dir>] [--dry-run] [--json]\n' +
+  `  sdd init [--cwd <dir>] [--host ${HOST_UNION}] [--yes|-y] [--no-install] [--offline] [--dry-run] [--json]\n` +
   '  sdd change <new <name> [--bugfix|--skip-specs]|status|archive <name> [--force] [--allow-stale-spec]> [--cwd <dir>] [--json]\n' +
   '  sdd check [--cwd <dir>] [--json] [--with-diff] [--skip-gate] [--verify] [--ci]\n' +
   '  sdd audit [--cwd <dir>] [--json] [--stale-days <days>]\n' +
@@ -160,18 +161,46 @@ const COMMANDS = {
     options: {
       ...GLOBAL_OPTIONS,
       cwd: { type: 'string' },
+      host: { type: 'string' },
+      yes: { type: 'boolean', short: 'y', default: false },
+      'no-install': { type: 'boolean', default: false },
+      offline: { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
     },
     parse(values, base) {
       const rawCwd = requireNonEmptyFlag(values, 'cwd');
+      const host = requireNonEmptyFlag(values, 'host');
+      const noInstall = Boolean(values['no-install']);
+      if (!base.help && !base.version) {
+        if (host !== undefined && noInstall) {
+          throw new CliUsageError('Cannot combine "--host" and "--no-install" for command "init"');
+        }
+        if (host !== undefined) resolveSelectedHosts(host);
+      }
       return {
         cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
+        host,
+        yes: Boolean(values.yes),
+        noInstall,
+        offline: Boolean(values.offline),
         dryRun: Boolean(values['dry-run']),
         ...base,
       };
     },
     async run(opts) {
-      return scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
+      const report = await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun });
+      const hosts = await ensureInitHosts({
+        repoRoot: REPO_ROOT,
+        host: opts.host,
+        offline: opts.offline,
+        yes: opts.yes,
+        noInstall: opts.noInstall,
+        dryRun: opts.dryRun,
+        json: opts.json,
+        env: process.env,
+        createError: makeUsageError,
+      });
+      return { ...report, hosts };
     },
     format: (output) => formatInitReport(output),
   },
