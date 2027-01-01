@@ -148,17 +148,17 @@ test('uninstall works across all 3 host adapters and CLI enforces strict uninsta
     // 1. Gemini install (skipUpstream) -> dry-run uninstall -> real uninstall -> idempotent 2nd uninstall.
     const gemSkills = path.join(tmp, 'gemini-skills');
     geminiAdapter.install(REPO_ROOT, { env: { GEMINI_SKILLS_DIR: gemSkills }, skipUpstream: true });
-    assert.equal(fs.existsSync(path.join(gemSkills, 'sdd-forge', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(gemSkills, 'sdd', 'SKILL.md')), true);
 
     const gemDry = geminiAdapter.uninstall({ env: { GEMINI_SKILLS_DIR: gemSkills }, dryRun: true });
     assert.equal(gemDry.dryRun, true);
     assert.equal(gemDry.wasInstalled, true);
-    assert.equal(fs.existsSync(path.join(gemSkills, 'sdd-forge')), true);
+    assert.equal(fs.existsSync(path.join(gemSkills, 'sdd')), true);
 
     const gemRemoved = geminiAdapter.uninstall({ env: { GEMINI_SKILLS_DIR: gemSkills } });
     assert.equal(gemRemoved.uninstalled, true);
     assert.equal(gemRemoved.wasInstalled, true);
-    assert.equal(fs.existsSync(path.join(gemSkills, 'sdd-forge')), false);
+    assert.equal(fs.existsSync(path.join(gemSkills, 'sdd')), false);
 
     const gemIdempotent = geminiAdapter.uninstall({ env: { GEMINI_SKILLS_DIR: gemSkills } });
     assert.equal(gemIdempotent.uninstalled, true);
@@ -279,8 +279,8 @@ test('doctor --fix repairs unpatched upstream skills and broken Gemini bundle of
 
     // 2. Gemini doctor --fix rebuilds broken sdd-forge bundle AND patches unpatched upstream skills offline.
     const gemSkills = path.join(tmp, 'gem-skills');
-    fs.mkdirSync(path.join(gemSkills, 'sdd-forge'), { recursive: true });
-    fs.writeFileSync(path.join(gemSkills, 'sdd-forge', 'stray.mjs'), 'export {};\n', 'utf8');
+    fs.mkdirSync(path.join(gemSkills, 'sdd'), { recursive: true });
+    fs.writeFileSync(path.join(gemSkills, 'sdd', 'stray.mjs'), 'export {};\n', 'utf8');
     for (const skill of CORE_SKILLS) {
       const dir = path.join(gemSkills, skill);
       fs.mkdirSync(dir, { recursive: true });
@@ -303,7 +303,7 @@ test('doctor --fix repairs unpatched upstream skills and broken Gemini bundle of
     assert.deepEqual(fixedGem.missingFiles, []);
     assert.deepEqual(fixedGem.disallowedMjsFiles, []);
     assert.deepEqual(fixedGem.upstreamSkillIssues, []);
-    assert.equal(fixedGem.fixed.some((item) => item.target === 'sdd-forge' && item.status === 'rebuilt'), true);
+    assert.equal(fixedGem.fixed.some((item) => item.target === 'sdd' && item.status === 'rebuilt'), true);
     assert.equal(fixedGem.fixed.some((item) => item.skill === skillA && item.status === 'patched'), true);
 
     // 3. CLI subprocess `sdd-forge doctor --host gemini --fix` works end-to-end.
@@ -362,21 +362,21 @@ test('skill-host factory powers claude, cursor, and codex adapters with detect, 
       assert.equal(installed.host, adapter.name);
       assert.equal(installed.installed, true);
       assert.equal(installed.skillsRoot, expectedRoot);
-      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd-forge', 'SKILL.md')), true);
-      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd-forge', 'scripts', 'review-scope.js')), true);
+      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd', 'SKILL.md')), true);
+      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd', 'scripts', 'review-scope.js')), true);
 
       // Remove SKILL.md and verify doctor --fix repairs the bundle offline.
-      fs.rmSync(path.join(expectedRoot, 'sdd-forge', 'SKILL.md'));
+      fs.rmSync(path.join(expectedRoot, 'sdd', 'SKILL.md'));
       assert.equal(adapter.doctor(env).skillInstalled, false);
       const fixed = adapter.doctor(env, { fix: true, repoRoot: REPO_ROOT });
       assert.equal(fixed.skillInstalled, true);
-      assert.equal(fixed.fixed.some((f) => f.target === 'sdd-forge' && f.status === 'rebuilt'), true);
+      assert.equal(fixed.fixed.some((f) => f.target === 'sdd' && f.status === 'rebuilt'), true);
 
       // Uninstall removes sdd-forge cleanly.
       const removed = adapter.uninstall({ env });
       assert.equal(removed.uninstalled, true);
       assert.equal(removed.wasInstalled, true);
-      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd-forge')), false);
+      assert.equal(fs.existsSync(path.join(expectedRoot, 'sdd')), false);
     }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -459,7 +459,7 @@ test('workbuddyAdapter resolves WORKBUDDY_SKILLS_DIR > WORKBUDDY_HOME > ~/.workb
     assert.equal(installed.host, 'workbuddy');
     assert.equal(installed.installed, true);
     assert.equal(installed.skillsRoot, path.join(dualHome, '.workbuddy-ai', 'skills'));
-    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'sdd-forge', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'sdd', 'SKILL.md')), true);
     assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'no-prose', 'SKILL.md')), true);
     assert.equal(
       hasFrontmatterKey(
@@ -479,7 +479,7 @@ test('workbuddyAdapter resolves WORKBUDDY_SKILLS_DIR > WORKBUDDY_HOME > ~/.workb
     const removed = workbuddyAdapter.uninstall({ env: dualEnv });
     assert.equal(removed.uninstalled, true);
     assert.equal(removed.wasInstalled, true);
-    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'sdd-forge')), false);
+    assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'sdd')), false);
     assert.equal(fs.existsSync(path.join(dualHome, '.workbuddy-ai', 'skills', 'no-prose')), false);
 
     // 5. Explicit WORKBUDDY_HOME & WORKBUDDY_SKILLS_DIR override home auto-detection
@@ -514,28 +514,35 @@ test('codebuddyAdapter resolves CODEBUDDY_SKILLS_DIR > CODEBUDDY_HOME > ~/.codeb
     fs.mkdirSync(path.join(cbHome, '.codebuddy'), { recursive: true });
     const cbEnv = { PATH: '', HOME: cbHome, USERPROFILE: cbHome };
     assert.deepEqual(codebuddyAdapter.detect(cbEnv), { host: 'codebuddy', detected: true, reason: 'config-dir' });
+    // Seed legacy sdd-forge dir to verify install() cleans it up and exposes only /sdd
+    fs.mkdirSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge'), { recursive: true });
     const installed = codebuddyAdapter.install(REPO_ROOT, { env: cbEnv, skipUpstream: true });
     assert.equal(installed.host, 'codebuddy');
     assert.equal(installed.installed, true);
+    assert.equal(installed.skillName, 'sdd');
     assert.equal(installed.skillsRoot, path.join(cbHome, '.codebuddy', 'skills'));
-    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge')), false);
     assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd', 'scripts', 'review-scope.js')), true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd', 'references', 'review-router.md')), true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd', 'assets', 'templates', 'constitution.md')), true);
     assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'no-prose', 'SKILL.md')), true);
 
+    // Re-seed legacy sdd-forge dir and break sdd + native skill to verify doctor --fix repairs and removes legacy
+    fs.mkdirSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge'), { recursive: true });
     fs.rmSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd', 'SKILL.md'));
     fs.rmSync(path.join(cbHome, '.codebuddy', 'skills', 'no-prose', 'SKILL.md'));
     const broken = codebuddyAdapter.doctor(cbEnv);
-    assert.equal(broken.routerSkillInstalled, false);
+    assert.equal(broken.skillInstalled, false);
     assert.equal(broken.nativeSkillsHealthy, false);
     const fixed = codebuddyAdapter.doctor(cbEnv, { fix: true, repoRoot: REPO_ROOT });
     assert.equal(fixed.skillInstalled, true);
-    assert.equal(fixed.routerSkillInstalled, true);
     assert.equal(fixed.nativeSkillsHealthy, true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge')), false);
 
     const removed = codebuddyAdapter.uninstall({ env: cbEnv });
     assert.equal(removed.uninstalled, true);
     assert.equal(removed.wasInstalled, true);
-    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge')), false);
     assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd')), false);
 
     const customHome = path.join(tmp, 'custom-cb-home');

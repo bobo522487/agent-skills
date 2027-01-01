@@ -125,7 +125,7 @@ test('ensureInitHosts skips when no hosts or --no-install, prompts interactively
     assert.equal(dry.mode, 'dry-run');
     assert.deepEqual(dry.pending.sort(), ['claude', 'codex']);
     assert.equal(promptCalls, 0);
-    assert.equal(fs.existsSync(path.join(claudeCfg, 'skills', 'sdd-forge')), false);
+    assert.equal(fs.existsSync(path.join(claudeCfg, 'skills', 'sdd')), false);
 
     // Interactive TTY: cancel skips install cleanly
     const cancelled = await ensureInitHosts({
