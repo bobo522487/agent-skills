@@ -65,6 +65,7 @@ npx --yes github:bobo522487/agent-skills#v0.10.4 install --host claude --init
 - `verify`：仅在 `sdd check --verify` 执行的 L4/L5 端到端实证命令，不拖慢每轮停止门禁。
 - `proseBudget`：业务仓默认 `AGENTS.md` ≤ 150 行、`GLOSSARY.md` 超限仅告警；可在此自定义阈值对象或设为 `false` 关闭。
 - `telemetry`：默认关闭；设为 `true` 后在 `.scratch/loop-log.jsonl` 追加记录每次门禁的耗时、失败原因与尝试次数。
+- **原生生命周期 Hooks**：Antigravity、DSH 以及 **Claude Code / CodeBuddy CLI / WorkBuddy**（`sdd install` 无损合并注册至各自 `settings.json`）均已接入原生 `SessionStart` 上下文注入与 `Stop` 门禁拦截（失败自动 exit 2 回灌自修，满 2 轮熔断）。
 
 ## 目录结构
 

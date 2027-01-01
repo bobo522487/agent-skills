@@ -9,6 +9,12 @@ import { NATIVE_ON_DEMAND_SKILLS, TEMPLATE_DOCS } from '../../core/contract.mjs'
 import { atomicReplaceDir, copyDir, resolveHostHome, safeRemove } from '../../core/lib/fs-atomic.mjs';
 import { auditNativeOnDemandSkills } from '../../core/prose-audit.mjs';
 import { auditUpstreamSkills, installUpstreamSkills } from '../upstream-skills.mjs';
+import {
+  auditClaudeHooks,
+  installClaudeHooks,
+  resolveHooksSettingsPath,
+  uninstallClaudeHooks,
+} from './claude-hooks.mjs';
 import { hasCommandOnPath } from './env-probe.mjs';
 
 const SKILL_NAME = 'sdd';
@@ -17,6 +23,7 @@ const CORE_SCRIPT_FILES = Object.freeze([
   'change-packet.mjs',
   'contract.mjs',
   'doc-contract.mjs',
+  'hook-cli.mjs',
   'prose-audit.mjs',
   'review-scope.mjs',
   'stop-gate.mjs',
@@ -135,6 +142,7 @@ export function createSkillHostAdapter({
   defaultRelSkillsDir,
   disallowMjs = false,
   preserveCodexMetadata = false,
+  supportsClaudeHooks = false,
   transformSkillDir,
 }) {
   const configDirs = Array.isArray(candidateRelConfigDirs) && candidateRelConfigDirs.length > 0
@@ -162,6 +170,22 @@ export function createSkillHostAdapter({
       }
     }
     return path.join(home, ...defaultRelSkillsDir);
+  }
+
+  function resolveConfigDir(env = process.env) {
+    if (envHomeDir && env?.[envHomeDir]) return env[envHomeDir];
+    if (envSkillsDir && env?.[envSkillsDir]) return path.dirname(env[envSkillsDir]);
+    const home = resolveHostHome(env) || os.homedir();
+    if (configDirs.length > 1) {
+      for (const relConfig of configDirs) {
+        const candidate = path.join(home, ...relConfig);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+    }
+    if (Array.isArray(defaultRelConfigDir) && defaultRelConfigDir.length > 0) {
+      return path.join(home, ...defaultRelConfigDir);
+    }
+    return path.dirname(resolveSkillsRoot(env));
   }
 
   function resolveSkillDir(env = process.env) {
@@ -205,6 +229,9 @@ export function createSkillHostAdapter({
   ) {
     const skillsRoot = resolveSkillsRoot(env);
     const targetDir = resolveSkillDir(env);
+    const hooksSettingsPath = supportsClaudeHooks
+      ? resolveHooksSettingsPath(resolveConfigDir(env))
+      : null;
     if (dryRun) {
       const upstreamSkills = skipUpstream
         ? []
@@ -222,6 +249,7 @@ export function createSkillHostAdapter({
         skillsRoot,
         nativeOnDemandSkills: [...NATIVE_ON_DEMAND_SKILLS],
         upstreamSkills,
+        ...(hooksSettingsPath ? { hooksSettingsPath } : {}),
         dryRun: true,
       };
     }
@@ -240,6 +268,10 @@ export function createSkillHostAdapter({
       renameSync,
       rmSync,
     });
+
+    const hooksRes = hooksSettingsPath
+      ? installClaudeHooks({ settingsPath: hooksSettingsPath, skillDir: targetDir })
+      : null;
 
     const upstreamRes = skipUpstream
       ? null
@@ -269,6 +301,7 @@ export function createSkillHostAdapter({
       skillName: SKILL_NAME,
       nativeOnDemandSkills: installedNativeSkills,
       upstreamSkills: upstreamRes ? upstreamRes.installed : [],
+      ...(hooksRes ? { hooks: hooksRes } : {}),
       ...(upstreamRes?.fallback === 'offline'
         ? {
             upstreamFallback: {
@@ -285,12 +318,16 @@ export function createSkillHostAdapter({
     const skillsRoot = resolveSkillsRoot(env);
     const targetDir = resolveSkillDir(env);
     const legacyDir = path.join(skillsRoot, LEGACY_SKILL_NAME);
+    const hooksSettingsPath = supportsClaudeHooks
+      ? resolveHooksSettingsPath(resolveConfigDir(env))
+      : null;
     const existed = fs.existsSync(targetDir) || fs.existsSync(legacyDir);
     if (dryRun) {
       return {
         host: name,
         targetDir,
         skillsRoot,
+        ...(hooksSettingsPath ? { hooksSettingsPath } : {}),
         wasInstalled: existed,
         dryRun: true,
       };
@@ -300,11 +337,15 @@ export function createSkillHostAdapter({
     for (const skill of NATIVE_ON_DEMAND_SKILLS) {
       safeRemove(path.join(skillsRoot, skill));
     }
+    const hooksRes = hooksSettingsPath
+      ? uninstallClaudeHooks({ settingsPath: hooksSettingsPath })
+      : null;
     return {
       host: name,
       targetDir,
       skillsRoot,
-      wasInstalled: existed,
+      wasInstalled: existed || Boolean(hooksRes?.changed),
+      ...(hooksRes ? { hooks: hooksRes } : {}),
       uninstalled: true,
     };
   }
@@ -367,22 +408,38 @@ export function createSkillHostAdapter({
       fixed.push({ target: LEGACY_SKILL_NAME, status: 'removed-legacy' });
     }
 
+    let hooksAudit = null;
+    if (supportsClaudeHooks) {
+      const settingsPath = resolveHooksSettingsPath(resolveConfigDir(env));
+      hooksAudit = auditClaudeHooks({ settingsPath, skillDir: targetDir });
+      if (fix && !hooksAudit.healthy) {
+        const repairRes = installClaudeHooks({ settingsPath, skillDir: targetDir });
+        if (repairRes.installed) {
+          fixed.push({ target: 'claude-hooks', status: 'repaired' });
+          hooksAudit = auditClaudeHooks({ settingsPath, skillDir: targetDir });
+        }
+      }
+    }
+
     const skillInstalled = missingFiles.length === 0 && disallowedMjsFiles.length === 0;
     const nativeSkillsHealthy = nativeAudit.healthy;
     const upstreamSkillsInstalled = upstreamAudit.healthy;
+    const hooksHealthy = hooksAudit ? hooksAudit.healthy : true;
 
     return {
       host: name,
       skillInstalled,
       nativeSkillsHealthy,
       upstreamSkillsInstalled,
-      healthy: skillInstalled && nativeSkillsHealthy && upstreamSkillsInstalled,
+      ...(hooksAudit ? { hooksHealthy } : {}),
+      healthy: skillInstalled && nativeSkillsHealthy && upstreamSkillsInstalled && hooksHealthy,
       skillDir: targetDir,
       skillsRoot,
       missingFiles,
       disallowedMjsFiles,
       nativeSkillIssues: nativeAudit.issues,
       upstreamSkillIssues: upstreamAudit.issues,
+      ...(hooksAudit ? { hooksSettingsPath: hooksAudit.settingsPath, hookIssues: hooksAudit.issues } : {}),
       ...(fix ? { fixed } : {}),
     };
   }
