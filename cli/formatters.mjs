@@ -121,6 +121,11 @@ export function formatInstallReport(report) {
 
   for (const item of hostItems) {
     lines.push(`  ${formatHostHeader(item)}`);
+    if (item.hooks?.installed) {
+      lines.push(`    原生门禁钩子：${item.hooks.events.join(', ')} (${item.hooks.settingsPath})`);
+    } else if (item.hooks?.error) {
+      lines.push(`    ! 原生门禁钩子注册失败：${item.hooks.error}`);
+    }
     if (Array.isArray(item.upstreamSkills) && item.upstreamSkills.length > 0) {
       lines.push(`    上游技能：${item.upstreamSkills.join(', ')}`);
     }
@@ -165,6 +170,9 @@ export function formatDoctorReport(report) {
     lines.push(`  ${icon} ${h.host}`);
     if (Array.isArray(h.issues) && h.issues.length > 0) {
       for (const issue of h.issues) lines.push(`    - ${issue}`);
+    }
+    if (Array.isArray(h.hookIssues) && h.hookIssues.length > 0) {
+      for (const issue of h.hookIssues) lines.push(`    - ${issue}`);
     }
     if (Array.isArray(h.fixed) && h.fixed.length > 0) {
       const summary = h.fixed.map((f) => `${f.target || f.skill || 'item'}(${f.status})`).join(', ');

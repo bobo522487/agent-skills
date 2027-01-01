@@ -14,6 +14,7 @@ const SKILL_HOST_MANIFEST = Object.freeze([
     envHomeDir: 'CLAUDE_CONFIG_DIR',
     defaultRelConfigDir: ['.claude'],
     defaultRelSkillsDir: ['.claude', 'skills'],
+    supportsClaudeHooks: true,
   },
   {
     name: 'cursor',
@@ -43,6 +44,7 @@ const SKILL_HOST_MANIFEST = Object.freeze([
     ],
     defaultRelConfigDir: ['.workbuddy'],
     defaultRelSkillsDir: ['.workbuddy', 'skills'],
+    supportsClaudeHooks: true,
   },
   {
     name: 'codebuddy',
@@ -51,6 +53,7 @@ const SKILL_HOST_MANIFEST = Object.freeze([
     envHomeDir: 'CODEBUDDY_HOME',
     defaultRelConfigDir: ['.codebuddy'],
     defaultRelSkillsDir: ['.codebuddy', 'skills'],
+    supportsClaudeHooks: true,
   },
 ]);
 
