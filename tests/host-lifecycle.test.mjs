@@ -14,6 +14,7 @@ const {
   claude: claudeAdapter,
   codex: codexAdapter,
   workbuddy: workbuddyAdapter,
+  codebuddy: codebuddyAdapter,
   cursor: cursorAdapter,
 } = hostRegistryMod.HOST_ADAPTERS;
 import * as skillHostMod from '../cli/hosts/skill-host.mjs';
@@ -382,7 +383,7 @@ test('skill-host factory powers claude, cursor, and codex adapters with detect, 
   }
 });
 
-test('cli/hosts/index exposes unified host registry seam and all 7 host adapters return uniform doctor().healthy', () => {
+test('cli/hosts/index exposes unified host registry seam and all 8 host adapters return uniform doctor().healthy', () => {
   assert.deepEqual(Object.keys(hostRegistryMod).sort(), [
     'HOST_ADAPTERS',
     'HOST_NAMES',
@@ -398,6 +399,7 @@ test('cli/hosts/index exposes unified host registry seam and all 7 host adapters
     'cursor',
     'codex',
     'workbuddy',
+    'codebuddy',
   ]);
 
   // Every registered host adapter returns a boolean healthy flag from doctor().
@@ -489,6 +491,55 @@ test('workbuddyAdapter resolves WORKBUDDY_SKILLS_DIR > WORKBUDDY_HOME > ~/.workb
     const customSkills = path.join(tmp, 'custom-wb-skills');
     assert.equal(
       workbuddyAdapter.install(REPO_ROOT, { dryRun: true, env: { ...dualEnv, WORKBUDDY_HOME: customHome, WORKBUDDY_SKILLS_DIR: customSkills } }).skillsRoot,
+      customSkills
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('codebuddyAdapter resolves CODEBUDDY_SKILLS_DIR > CODEBUDDY_HOME > ~/.codebuddy and closes full lifecycle', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-codebuddy-host-'));
+  try {
+    const emptyHome = path.join(tmp, 'empty-home');
+    fs.mkdirSync(emptyHome, { recursive: true });
+    const emptyEnv = { PATH: '', HOME: emptyHome, USERPROFILE: emptyHome };
+    assert.deepEqual(codebuddyAdapter.detect(emptyEnv), { host: 'codebuddy', detected: false, reason: null });
+    assert.equal(
+      codebuddyAdapter.install(REPO_ROOT, { dryRun: true, env: emptyEnv }).skillsRoot,
+      path.join(emptyHome, '.codebuddy', 'skills')
+    );
+
+    const cbHome = path.join(tmp, 'cb-home');
+    fs.mkdirSync(path.join(cbHome, '.codebuddy'), { recursive: true });
+    const cbEnv = { PATH: '', HOME: cbHome, USERPROFILE: cbHome };
+    assert.deepEqual(codebuddyAdapter.detect(cbEnv), { host: 'codebuddy', detected: true, reason: 'config-dir' });
+    const installed = codebuddyAdapter.install(REPO_ROOT, { env: cbEnv, skipUpstream: true });
+    assert.equal(installed.host, 'codebuddy');
+    assert.equal(installed.installed, true);
+    assert.equal(installed.skillsRoot, path.join(cbHome, '.codebuddy', 'skills'));
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge', 'SKILL.md')), true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'no-prose', 'SKILL.md')), true);
+
+    fs.rmSync(path.join(cbHome, '.codebuddy', 'skills', 'no-prose', 'SKILL.md'));
+    assert.equal(codebuddyAdapter.doctor(cbEnv).nativeSkillsHealthy, false);
+    const fixed = codebuddyAdapter.doctor(cbEnv, { fix: true, repoRoot: REPO_ROOT });
+    assert.equal(fixed.skillInstalled, true);
+    assert.equal(fixed.nativeSkillsHealthy, true);
+
+    const removed = codebuddyAdapter.uninstall({ env: cbEnv });
+    assert.equal(removed.uninstalled, true);
+    assert.equal(removed.wasInstalled, true);
+    assert.equal(fs.existsSync(path.join(cbHome, '.codebuddy', 'skills', 'sdd-forge')), false);
+
+    const customHome = path.join(tmp, 'custom-cb-home');
+    assert.equal(
+      codebuddyAdapter.install(REPO_ROOT, { dryRun: true, env: { ...cbEnv, CODEBUDDY_HOME: customHome } }).skillsRoot,
+      path.join(customHome, 'skills')
+    );
+    const customSkills = path.join(tmp, 'custom-cb-skills');
+    assert.equal(
+      codebuddyAdapter.install(REPO_ROOT, { dryRun: true, env: { ...cbEnv, CODEBUDDY_HOME: customHome, CODEBUDDY_SKILLS_DIR: customSkills } }).skillsRoot,
       customSkills
     );
   } finally {

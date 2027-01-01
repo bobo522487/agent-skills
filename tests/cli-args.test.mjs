@@ -139,10 +139,10 @@ test('host adapters expose uniform install/doctor interface and detect unpatched
   assert.deepEqual(Object.keys(dshHostMod), ['dshAdapter']);
   assert.deepEqual(Object.keys(geminiHostMod), ['geminiAdapter']);
   assert.deepEqual(
-    ['claude', 'cursor', 'codex', 'workbuddy'].map((name) => HOST_ADAPTERS[name].name),
-    ['claude', 'cursor', 'codex', 'workbuddy']
+    ['claude', 'cursor', 'codex', 'workbuddy', 'codebuddy'].map((name) => HOST_ADAPTERS[name].name),
+    ['claude', 'cursor', 'codex', 'workbuddy', 'codebuddy']
   );
-  assert.equal(resolveSelectedHosts('all').length, 7);
+  assert.equal(resolveSelectedHosts('all').length, 8);
   assert.throws(() => resolveSelectedHosts('unknown'), /Unsupported host/);
 
   const gemHome = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-agy-doc-'));

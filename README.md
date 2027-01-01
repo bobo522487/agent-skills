@@ -1,6 +1,6 @@
 # SDD Forge (`sdd`)
 
-面向 **Antigravity、DeepSeek Harness (DSH)、Gemini CLI、Claude Code、Cursor、Codex、WorkBuddy** 七大宿主的内核解耦、零外部运行时依赖 SDD 工作流。
+面向 **Antigravity、DeepSeek Harness (DSH)、Gemini CLI、Claude Code、Cursor、Codex、WorkBuddy、CodeBuddy CLI** 八大宿主的内核解耦、零外部运行时依赖 SDD 工作流。
 
 > **架构原则**：核心规则与门禁完全宿主无关（`core/`）；各宿主仅保留薄适配器（`adapters/`、`cli/hosts/`）；CLI 主命令为 `sdd`（保留 `sdd-forge` 兼容别名），零第三方 npm 依赖（Node.js `>= 20`）。
 
@@ -11,6 +11,8 @@
 ```bash
 # 1. 全局安装 sdd CLI（每台机器一次；也可锁 tag：#v0.10.1，或本地 clone 后执行 npm link）
 npm install -g github:bobo522487/agent-skills
+# npm 12+ 默认禁用 git 源（报 EALLOWGIT）时，加 --allow-git=root（若仍拦截则用 --allow-git=all）：
+# npm install -g --allow-git=root github:bobo522487/agent-skills#v0.10.1
 
 # 2. 进入目标业务仓库根目录初始化：生成文档契约与门禁，并自动探测本机宿主弹出复选列表按需补装技能包
 sdd init
@@ -23,7 +25,7 @@ sdd init
 
 ```bash
 sdd install --host codex --with-planning --with-extras
-# 不想全局安装 CLI 时也可用 npx 一次性执行：
+# 不想全局安装 CLI 时也可用 npx 一次性执行（npm 12+ 需加 --allow-git=root）：
 npx --yes github:bobo522487/agent-skills#v0.10.1 install --host claude --init
 ```
 
