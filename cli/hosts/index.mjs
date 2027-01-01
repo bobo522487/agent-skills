@@ -44,6 +44,14 @@ const SKILL_HOST_MANIFEST = Object.freeze([
     defaultRelConfigDir: ['.workbuddy'],
     defaultRelSkillsDir: ['.workbuddy', 'skills'],
   },
+  {
+    name: 'codebuddy',
+    cliBin: 'codebuddy',
+    envSkillsDir: 'CODEBUDDY_SKILLS_DIR',
+    envHomeDir: 'CODEBUDDY_HOME',
+    defaultRelConfigDir: ['.codebuddy'],
+    defaultRelSkillsDir: ['.codebuddy', 'skills'],
+  },
 ]);
 
 const STANDARD_SKILL_HOST_ADAPTERS = Object.fromEntries(
