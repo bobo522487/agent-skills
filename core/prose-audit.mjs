@@ -3,7 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { NATIVE_ON_DEMAND_SKILLS, PROSE_BUDGET } from './contract.mjs';
+import { NATIVE_ON_DEMAND_SKILLS, PROSE_BUDGET, WORKSPACE_PROSE_BUDGET } from './contract.mjs';
 import { extractRepoPointers } from './lib/doc-pointers.mjs';
 import { getFrontmatterField } from './lib/frontmatter.mjs';
 
@@ -93,10 +93,40 @@ export function auditNativeOnDemandSkills(
 /**
  * Audit ADR-0006 standing prose budgets, native on-demand skill guards, and repo pointer integrity.
  */
-export function auditProseBudget(repoRoot, { mode, budget = PROSE_BUDGET } = {}) {
+function readWorkspaceProseConfig(repoRoot) {
+  const cfgPath = path.join(repoRoot, '.sdd-forge.json');
+  if (!fs.existsSync(cfgPath)) return undefined;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    return parsed?.proseBudget;
+  } catch {
+    return undefined;
+  }
+}
+
+export function auditProseBudget(repoRoot, { mode, budget } = {}) {
   const effectiveMode =
     mode ||
     (fs.existsSync(path.join(repoRoot, 'shared', 'rules', 'AGENTS.md')) ? 'repo' : 'workspace');
+
+  const configBudget = effectiveMode === 'workspace' ? readWorkspaceProseConfig(repoRoot) : undefined;
+  if (configBudget === false && !budget) {
+    return {
+      ok: true,
+      mode: effectiveMode,
+      skipped: true,
+      violations: [],
+      warnings: [],
+      metrics: {},
+    };
+  }
+
+  const baseBudget = effectiveMode === 'repo' ? PROSE_BUDGET : WORKSPACE_PROSE_BUDGET;
+  const effectiveBudget = {
+    ...baseBudget,
+    ...(configBudget && typeof configBudget === 'object' ? configBudget : {}),
+    ...(budget && typeof budget === 'object' ? budget : {}),
+  };
 
   const violations = [];
   const warnings = [];
@@ -111,31 +141,31 @@ export function auditProseBudget(repoRoot, { mode, budget = PROSE_BUDGET } = {})
     const rules = countStandingRules(raw);
     metrics[rel] = { lines, bytes, rules };
 
-    if (lines > budget.agentsMaxLines) {
+    if (lines > effectiveBudget.agentsMaxLines) {
       violations.push({
         code: 'agents-max-lines',
         file: rel,
         actual: lines,
-        limit: budget.agentsMaxLines,
-        message: `${rel} has ${lines} lines (budget: <= ${budget.agentsMaxLines})`,
+        limit: effectiveBudget.agentsMaxLines,
+        message: `${rel} has ${lines} lines (budget: <= ${effectiveBudget.agentsMaxLines})`,
       });
     }
-    if (bytes > budget.agentsMaxBytes) {
+    if (bytes > effectiveBudget.agentsMaxBytes) {
       violations.push({
         code: 'agents-max-bytes',
         file: rel,
         actual: bytes,
-        limit: budget.agentsMaxBytes,
-        message: `${rel} is ${bytes} bytes (budget: <= ${budget.agentsMaxBytes})`,
+        limit: effectiveBudget.agentsMaxBytes,
+        message: `${rel} is ${bytes} bytes (budget: <= ${effectiveBudget.agentsMaxBytes})`,
       });
     }
-    if (rules > budget.maxStandingRules) {
+    if (rules > effectiveBudget.maxStandingRules) {
       violations.push({
         code: 'max-standing-rules',
         file: rel,
         actual: rules,
-        limit: budget.maxStandingRules,
-        message: `${rel} has ${rules} standing rule items (budget: <= ${budget.maxStandingRules})`,
+        limit: effectiveBudget.maxStandingRules,
+        message: `${rel} has ${rules} standing rule items (budget: <= ${effectiveBudget.maxStandingRules})`,
       });
     }
     return raw;
@@ -180,22 +210,23 @@ export function auditProseBudget(repoRoot, { mode, budget = PROSE_BUDGET } = {})
     const bytes = Buffer.byteLength(raw, 'utf8');
     metrics[glossaryRel] = { lines, bytes };
 
-    if (lines > budget.glossaryMaxLines) {
-      violations.push({
+    const glossaryTarget = effectiveMode === 'repo' ? violations : warnings;
+    if (lines > effectiveBudget.glossaryMaxLines) {
+      glossaryTarget.push({
         code: 'glossary-max-lines',
         file: glossaryRel,
         actual: lines,
-        limit: budget.glossaryMaxLines,
-        message: `${glossaryRel} has ${lines} lines (budget: <= ${budget.glossaryMaxLines})`,
+        limit: effectiveBudget.glossaryMaxLines,
+        message: `${glossaryRel} has ${lines} lines (budget: <= ${effectiveBudget.glossaryMaxLines}${effectiveMode === 'workspace' ? '; 可按需拆分 GLOSSARY-MAP.md' : ''})`,
       });
     }
-    if (bytes > budget.glossaryMaxBytes) {
-      violations.push({
+    if (bytes > effectiveBudget.glossaryMaxBytes) {
+      glossaryTarget.push({
         code: 'glossary-max-bytes',
         file: glossaryRel,
         actual: bytes,
-        limit: budget.glossaryMaxBytes,
-        message: `${glossaryRel} is ${bytes} bytes (budget: <= ${budget.glossaryMaxBytes})`,
+        limit: effectiveBudget.glossaryMaxBytes,
+        message: `${glossaryRel} is ${bytes} bytes (budget: <= ${effectiveBudget.glossaryMaxBytes}${effectiveMode === 'workspace' ? '; 可按需拆分 GLOSSARY-MAP.md' : ''})`,
       });
     }
     checkPointers(glossaryRel, raw, { skipDistributedTemplates: effectiveMode !== 'repo' });
