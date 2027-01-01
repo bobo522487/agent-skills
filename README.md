@@ -6,17 +6,25 @@
 
 ## 快速安装
 
-推荐使用带版本 tag 的安装命令，避免命中陈旧的 `npx` 缓存；若网络拉取上游技能失败，默认自动降级到内置核心技能包（可加 `--strict-upstream` 强制失败）：
+安装分为三层：**全局装 CLI** → **装宿主插件与技能包** → **初始化业务仓库**。若网络拉取上游技能失败，默认自动降级到内置 7 个核心技能包（可加 `--strict-upstream` 强制失败）：
 
 ```bash
-# 锁定版本自动探测本机所有已安装宿主并安装（也可加 --init 一并初始化当前仓库）
-npx --yes github:bobo522487/agent-skills#v0.9.0 install
+# 1. 全局安装 sdd CLI（每台机器一次；也可锁定版本 tag：#v0.9.0，或本地 clone 后执行 npm link）
+npm install -g github:bobo522487/agent-skills
 
-# 安装到指定宿主：antigravity | dsh | gemini | claude | cursor | codex | workbuddy | all
+# 2. 自动探测本机所有已安装宿主并写入技能包（也可指定宿主：antigravity | dsh | gemini | claude | cursor | codex | workbuddy | all）
+sdd install
+# sdd install --host codex --with-planning --with-extras
+# sdd install --offline   # 离线/企业内网直接安装内置 7 个核心技能（零网络）
+
+# 3. 进入目标业务仓库根目录初始化文档契约与门禁配置（每个项目一次）
+sdd init
+```
+
+如果不想全局安装 `sdd` CLI、仅需一次性写入宿主技能包，也可用 `npx` 临时执行：
+
+```bash
 npx --yes github:bobo522487/agent-skills#v0.9.0 install --host claude --init
-
-# 离线/企业内网直接安装内置 5 个核心技能（零网络）
-npx --yes github:bobo522487/agent-skills#v0.9.0 install --offline
 ```
 
 默认安装内置核心技能包（含 2 个日常自动触发核心技能 `/grill-with-docs`、`/implement` 与按需工具技能）。常用安装选项：`--with-planning`（规划技能）、`--with-extras`（完整增强技能）、`--with-deep-modules`（TS 深模块技能）、`--with-fast`（Antigravity 正交加速层 `agy-fast`）、`--strict-upstream`（CI 禁止离线降级）、`--dry-run`（仅预览）。
