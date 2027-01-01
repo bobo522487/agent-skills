@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { NATIVE_ON_DEMAND_SKILLS, PROSE_BUDGET } from '../core/contract.mjs';
+import { formatCheckReport } from '../cli/check.mjs';
+import { NATIVE_ON_DEMAND_SKILLS, PROSE_BUDGET, WORKSPACE_PROSE_BUDGET } from '../core/contract.mjs';
 import * as proseAuditMod from '../core/prose-audit.mjs';
 import { auditNativeOnDemandSkills, auditProseBudget } from '../core/prose-audit.mjs';
 
@@ -30,35 +31,51 @@ test('core/prose-audit exposes minimal 2-export seam and passes cleanly on this 
   assert.ok(res.metrics['GLOSSARY.md'].bytes <= PROSE_BUDGET.glossaryMaxBytes);
 });
 
-test('auditProseBudget flags line, byte, standing-rule, and broken-pointer violations', () => {
+test('auditProseBudget flags line, byte, standing-rule, and broken-pointer violations with relaxed workspace defaults', () => {
   const dir = makeTempDir();
   try {
-    // 1. Over line & standing-rule budget in AGENTS.md + broken repo pointer
-    const tooManyRules = Array.from({ length: PROSE_BUDGET.agentsMaxLines + 2 }, (_, i) => `- Rule ${i + 1}`).join('\n');
+    // 1. Workspace mode allows <= 150 lines in AGENTS.md and turns large GLOSSARY.md into warnings only
+    const okWorkspaceAgents = Array.from({ length: 60 }, (_, i) => `- Rule ${i + 1}`).join('\n');
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), `# Rules\n${okWorkspaceAgents}\n`, 'utf8');
+    fs.writeFileSync(path.join(dir, 'GLOSSARY.md'), `# Glossary\n${'字'.repeat(6000)}\n`, 'utf8');
+
+    const okWs = auditProseBudget(dir, { mode: 'workspace' });
+    assert.equal(okWs.ok, true);
+    assert.equal(okWs.warnings.some((w) => w.code === 'glossary-max-bytes'), true);
+
+    // 2. Over workspace AGENTS.md budget (>150 lines & >100 rules) + broken pointer -> fails
+    const tooManyRules = Array.from({ length: WORKSPACE_PROSE_BUDGET.agentsMaxLines + 2 }, (_, i) => `- Rule ${i + 1}`).join('\n');
     fs.writeFileSync(
       path.join(dir, 'AGENTS.md'),
       `# Rules\nSee \`core/does-not-exist.mjs\`.\n${tooManyRules}\n`,
       'utf8'
     );
-
-    // 2. Over byte budget in GLOSSARY.md
-    fs.writeFileSync(
-      path.join(dir, 'GLOSSARY.md'),
-      `# Glossary\n${'字'.repeat(3000)}\n`,
-      'utf8'
-    );
-
-    const res = auditProseBudget(dir, { mode: 'workspace' });
-    assert.equal(res.ok, false);
-    const codes = new Set(res.violations.map((v) => v.code));
+    const failWs = auditProseBudget(dir, { mode: 'workspace' });
+    assert.equal(failWs.ok, false);
+    const codes = new Set(failWs.violations.map((v) => v.code));
     assert.equal(codes.has('agents-max-lines'), true);
     assert.equal(codes.has('max-standing-rules'), true);
-    assert.equal(codes.has('glossary-max-bytes'), true);
     assert.equal(codes.has('broken-pointer'), true);
-    assert.equal(
-      res.violations.some((v) => v.code === 'broken-pointer' && v.target === 'core/does-not-exist.mjs'),
-      true
-    );
+    assert.equal(codes.has('glossary-max-bytes'), false);
+
+    // 3. .sdd-forge.json proseBudget: false disables workspace prose budget cleanly
+    fs.writeFileSync(path.join(dir, '.sdd-forge.json'), JSON.stringify({ proseBudget: false }), 'utf8');
+    const disabledWs = auditProseBudget(dir, { mode: 'workspace' });
+    assert.equal(disabledWs.ok, true);
+    assert.equal(disabledWs.skipped, true);
+
+    // 4. formatCheckReport prints beginner-friendly fix hints on failure
+    const reportText = formatCheckReport({
+      ok: false,
+      scope: { fileCount: 1, addedLines: 5, deletedLines: 0, complexity: 1, route: 'single-axis', highRiskHits: [] },
+      gate: { decision: 'continue', runner: 'pnpm', detail: 'lint failed' },
+      prose: failWs,
+      spec: { activeCount: 1, ok: false, violations: [{ message: 'spec.md has REPLACE_ME' }], warnings: [] },
+    });
+    assert.match(reportText, /修复指引：/);
+    assert.match(reportText, /运行 sdd check 并修复所有报错直到 PASS/);
+    assert.match(reportText, /proseBudget/);
+    assert.match(reportText, /spec\.md/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

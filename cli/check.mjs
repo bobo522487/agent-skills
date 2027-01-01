@@ -132,8 +132,14 @@ export function formatCheckReport(result) {
   }
 
   if (prose) {
-    if (prose.ok) {
-      lines.push('  文档预算：PASS');
+    if (prose.skipped) {
+      lines.push('  文档预算：跳过（.sdd-forge.json 已关闭 proseBudget）');
+    } else if (prose.ok) {
+      const warnSuffix = prose.warnings?.length > 0 ? `（${prose.warnings.length} 项提示）` : '';
+      lines.push(`  文档预算：PASS${warnSuffix}`);
+      for (const w of prose.warnings || []) {
+        lines.push(`    ! ${w.message}`);
+      }
     } else {
       lines.push(`  文档预算：FAIL（${prose.violations.length} 项违规）`);
       for (const v of prose.violations) {
@@ -168,6 +174,27 @@ export function formatCheckReport(result) {
       lines.push('  实证验证：未配置（可在 .sdd-forge.json 添加 verify 数组或运行 /create-verification）');
     } else {
       lines.push(`  实证验证：PASS（${verify.status || 'passed'}）`);
+    }
+  }
+
+  if (!ok) {
+    const hints = [];
+    if (gate?.decision === 'continue' || verify?.decision === 'continue') {
+      hints.push('物理门禁/验证失败：直接对 AI 助手说「运行 sdd check 并修复所有报错直到 PASS」');
+    } else if (gate?.status === 'unconfigured') {
+      hints.push('门禁未配置：运行 sdd init 自动生成 .sdd-forge.json');
+    }
+    if (prose && !prose.ok) {
+      hints.push('文档超预算：对 AI 助手说「运行 /no-prose 精简文档」，或在 .sdd-forge.json 添加 "proseBudget": false');
+    }
+    if (spec && !spec.ok) {
+      hints.push('规格校验失败：对 AI 助手说「补全 .scratch/ 中活跃变更包的 spec.md 占位符与需求」');
+    }
+    if (hints.length > 0) {
+      lines.push('  修复指引：');
+      for (const hint of hints) {
+        lines.push(`    • ${hint}`);
+      }
     }
   }
 

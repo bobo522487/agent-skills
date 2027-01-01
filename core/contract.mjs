@@ -76,3 +76,12 @@ export const PROSE_BUDGET = Object.freeze({
   glossaryMaxBytes: 8192,
   maxStandingRules: 40,
 });
+
+// Relaxed prose budget defaults for downstream business workspaces (workspace mode).
+export const WORKSPACE_PROSE_BUDGET = Object.freeze({
+  agentsMaxLines: 150,
+  agentsMaxBytes: 16384,
+  glossaryMaxLines: 150,
+  glossaryMaxBytes: 16384,
+  maxStandingRules: 100,
+});
