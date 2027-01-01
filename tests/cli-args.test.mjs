@@ -289,7 +289,10 @@ test('parseCliArgs enforces strict per-command option contracts and rejects cros
   assert.equal(initDefault.cmd, 'init');
   assert.equal(initDefault.opts.dryRun, false);
   assert.equal('withFast' in initDefault.opts, false);
-  assert.equal('host' in initDefault.opts, false);
+  assert.equal(initDefault.opts.host, undefined);
+  assert.equal(initDefault.opts.yes, false);
+  assert.equal(initDefault.opts.noInstall, false);
+  assert.equal(initDefault.opts.offline, false);
   assert.equal('profile' in initDefault.opts, false);
 
   const tmpCwd = path.join(os.tmpdir(), 'sdd-cli-cwd-check');
@@ -363,8 +366,6 @@ test('parseCliArgs enforces strict per-command option contracts and rejects cros
   // Cross-command illegal flags.
   for (const args of [
     ['init', '--with-fast'],
-    ['init', '--host', 'dsh'],
-    ['init', '--host=dsh'],
     ['init', '--profile', 'foo'],
     ['init', '--with-deep-modules'],
     ['init', '--init'],
@@ -424,7 +425,7 @@ test('parseCliArgs enforces strict per-command option contracts and rejects cros
   // Real subprocess exit 2 verification.
   for (const [args, pattern] of [
     [['init', '--with-fast'], /not supported for command "init"/],
-    [['init', '--host', 'dsh'], /not supported for command "init"/],
+    [['init', '--host', 'dsh', '--no-install'], /Cannot combine "--host" and "--no-install"/],
     [['doctor', '--dry-run'], /not supported for command "doctor"/],
     [['doctor', '--init'], /not supported for command "doctor"/],
     [['install', '--cwd', '/tmp'], /requires "--init"/],

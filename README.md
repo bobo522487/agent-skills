@@ -6,24 +6,24 @@
 
 ## 快速安装
 
-安装分为三层：**全局装 CLI** → **装宿主插件与技能包** → **初始化业务仓库**。若网络拉取上游技能失败，默认自动降级到内置 7 个核心技能包（可加 `--strict-upstream` 强制失败）：
+日常上手只需 **2 步**（全局装一次 CLI，进任意项目跑 `sdd init`）：
 
 ```bash
-# 1. 全局安装 sdd CLI（每台机器一次；也可锁定版本 tag：#v0.9.0，或本地 clone 后执行 npm link）
+# 1. 全局安装 sdd CLI（每台机器一次；也可锁 tag：#v0.9.0，或本地 clone 后执行 npm link）
 npm install -g github:bobo522487/agent-skills
 
-# 2. 自动探测本机所有已安装宿主并写入技能包（也可指定宿主：antigravity | dsh | gemini | claude | cursor | codex | workbuddy | all）
-sdd install
-# sdd install --host codex --with-planning --with-extras
-# sdd install --offline   # 离线/企业内网直接安装内置 7 个核心技能（零网络）
-
-# 3. 进入目标业务仓库根目录初始化文档契约与门禁配置（每个项目一次）
+# 2. 进入目标业务仓库根目录初始化：生成文档契约与门禁，并自动探测本机宿主弹出复选列表按需补装技能包
 sdd init
+# sdd init --yes             # 非交互自动补装所有未就绪宿主
+# sdd init --no-install      # 仅初始化仓库，不触碰本机宿主目录（适合 CI）
+# sdd init --offline         # 离线/企业内网使用内置 7 个核心技能（零网络）
 ```
 
-如果不想全局安装 `sdd` CLI、仅需一次性写入宿主技能包，也可用 `npx` 临时执行：
+若已就绪宿主需要显式升级或加装可选技能包，可单独运行 `sdd install`（网络失败默认自动降级到内置 7 个核心技能包，可加 `--strict-upstream` 强制失败）：
 
 ```bash
+sdd install --host codex --with-planning --with-extras
+# 不想全局安装 CLI 时也可用 npx 一次性执行：
 npx --yes github:bobo522487/agent-skills#v0.9.0 install --host claude --init
 ```
 
@@ -35,7 +35,7 @@ npx --yes github:bobo522487/agent-skills#v0.9.0 install --host claude --init
 
 | 命令 | 用途 |
 | :--- | :--- |
-| `sdd init [--cwd <dir>] [--dry-run] [--json]` | 幂等投射 3 份核心文档模板、维护 `AGENTS.md`/`CLAUDE.md` 托管块，并探测生成 `.sdd-forge.json` |
+| `sdd init [--cwd <dir>] [--host <h>] [--yes] [--no-install] [--offline]` | 幂等初始化仓库文档与 `.sdd-forge.json`，并探测本机宿主提供交互复选列表按需补装技能包 |
 | `sdd change new <name> [--bugfix\|--skip-specs]` | 创建 `.scratch/<name>/` 变更包（Delta Spec `ADDED/MODIFIED/REMOVED` + EARS/GWT，`--skip-specs` 显式声明无行为变更） |
 | `sdd change status` / `archive <name>` | 查看活跃变更包进度；归档前强校验 `tasks.md` 勾选状态与 `spec_target` 活体规格同步 |
 | `sdd check [--verify] [--ci] [--json]` | 一次输出变更复杂度、文档契约健康度、物理门禁（支持 `scopedGates`）与可选实证验证结果 |
