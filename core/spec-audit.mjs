@@ -46,6 +46,18 @@ function auditSingleSpec(repoRoot, name, specAbs, tasksAbs) {
   }
 
   const frIds = extractUniqueMatches(raw, FR_ID_RE);
+  const specTarget = stripWrappingQuotes(getFrontmatterField(raw, 'spec_target'));
+  const skipSpecs = /^true$/i.test(stripWrappingQuotes(getFrontmatterField(raw, 'skip_specs')));
+
+  if (skipSpecs && (specTarget || frIds.length > 0)) {
+    violations.push({
+      code: 'skip-specs-conflict',
+      change: name,
+      file: specRel,
+      message: `${specRel} declares skip_specs: true but also specifies spec_target or FR-xxx requirements`,
+    });
+  }
+
   if (!isBugfix) {
     if (!OUT_OF_SCOPE_RE.test(raw)) {
       violations.push({
@@ -55,12 +67,12 @@ function auditSingleSpec(repoRoot, name, specAbs, tasksAbs) {
         message: `${specRel} must declare an explicit Out-of-Scope / 非目标 section`,
       });
     }
-    if (frIds.length === 0) {
+    if (!skipSpecs && frIds.length === 0) {
       violations.push({
         code: 'missing-requirements',
         change: name,
         file: specRel,
-        message: `${specRel} must define at least one traceable requirement ID (e.g. FR-001)`,
+        message: `${specRel} must define at least one traceable requirement ID (e.g. FR-001) or declare skip_specs: true`,
       });
     }
   }
@@ -75,7 +87,6 @@ function auditSingleSpec(repoRoot, name, specAbs, tasksAbs) {
     });
   }
 
-  const specTarget = stripWrappingQuotes(getFrontmatterField(raw, 'spec_target'));
   const untrackedFrs = [];
   if (frIds.length > 0 && fs.existsSync(tasksAbs)) {
     const tasksRaw = fs.readFileSync(tasksAbs, 'utf8');
@@ -100,6 +111,7 @@ function auditSingleSpec(repoRoot, name, specAbs, tasksAbs) {
     kind: isBugfix ? 'bugfix' : 'feature',
     file: specRel,
     specTarget: specTarget || null,
+    skipSpecs,
     frIds,
     verifyCommand: verifyCommand && !PLACEHOLDER_RE.test(verifyCommand) ? verifyCommand : null,
     untrackedFrs,
