@@ -36,7 +36,7 @@ const HOST_UNION = [...HOST_NAMES, 'all'].join('|');
 const USAGE =
   'Usage:\n' +
   '  sdd init [--cwd <dir>] [--dry-run] [--json]\n' +
-  '  sdd change <new <name> [--bugfix]|status|archive <name> [--force] [--allow-stale-spec]> [--cwd <dir>] [--json]\n' +
+  '  sdd change <new <name> [--bugfix|--skip-specs]|status|archive <name> [--force] [--allow-stale-spec]> [--cwd <dir>] [--json]\n' +
   '  sdd check [--cwd <dir>] [--json] [--with-diff] [--skip-gate] [--verify] [--ci]\n' +
   '  sdd audit [--cwd <dir>] [--json] [--stale-days <days>]\n' +
   `  sdd install [--host ${HOST_UNION}] [--profile <name>] [--upstream-ref <ref>] [--upstream-dir <dir>] [--offline] [--strict-upstream] [--with-planning] [--with-extras] [--with-deep-modules] [--with-fast] [--init [--cwd <dir>]] [--dry-run] [--json]\n` +
@@ -96,6 +96,7 @@ const COMMANDS = {
       ...GLOBAL_OPTIONS,
       cwd: { type: 'string' },
       bugfix: { type: 'boolean', default: false },
+      'skip-specs': { type: 'boolean', default: false },
       force: { type: 'boolean', default: false },
       'allow-stale-spec': { type: 'boolean', default: false },
     },
@@ -117,6 +118,12 @@ const COMMANDS = {
         if (values.bugfix && subcmd !== 'new') {
           throw new CliUsageError('Option "--bugfix" is only supported for "change new"');
         }
+        if (values['skip-specs'] && subcmd !== 'new') {
+          throw new CliUsageError('Option "--skip-specs" is only supported for "change new"');
+        }
+        if (values.bugfix && values['skip-specs']) {
+          throw new CliUsageError('Options "--bugfix" and "--skip-specs" cannot be combined');
+        }
         if (values.force && subcmd !== 'archive') {
           throw new CliUsageError('Option "--force" is only supported for "change archive"');
         }
@@ -129,6 +136,7 @@ const COMMANDS = {
         name,
         cwd: rawCwd ? path.resolve(rawCwd) : process.cwd(),
         bugfix: Boolean(values.bugfix),
+        skipSpecs: Boolean(values['skip-specs']),
         force: Boolean(values.force),
         allowStaleSpec: Boolean(values['allow-stale-spec']),
         ...base,
@@ -136,7 +144,7 @@ const COMMANDS = {
     },
     async run(opts) {
       if (opts.subcmd === 'new') {
-        return createChangePacket(opts.cwd, opts.name, { bugfix: opts.bugfix });
+        return createChangePacket(opts.cwd, opts.name, { bugfix: opts.bugfix, skipSpecs: opts.skipSpecs });
       }
       if (opts.subcmd === 'status') {
         return listChangePackets(opts.cwd);

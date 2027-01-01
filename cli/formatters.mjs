@@ -35,13 +35,14 @@ export function formatInitReport(report) {
 export function formatChangeReport(report, subcmd) {
   if (!report) return '✗ sdd change 无输出\n';
   if (report.ok === false) {
-    const lines = [`✗ sdd change ${subcmd || ''} 失败：${report.error || '未知错误'}`];
+    const lines = [`✗ sdd change ${subcmd || ''} 失败：${report.error || report.message || '未知错误'}`];
     if (report.hint) lines.push(`  建议：${report.hint}`);
     return `${lines.join('\n')}\n`;
   }
 
   if (subcmd === 'new') {
-    const lines = [`✓ 已创建变更包：${report.name}（${report.type || 'feature'}）`];
+    const kindLabel = report.skipSpecs ? '无行为变更 / skip_specs' : report.kind || report.type || 'feature';
+    const lines = [`✓ 已创建变更包：${report.name}（${kindLabel}）`];
     if (report.dir) lines.push(`  目录：${report.dir}`);
     if (Array.isArray(report.files) && report.files.length > 0) {
       lines.push(`  文件：${report.files.join(', ')}`);
@@ -68,8 +69,9 @@ export function formatChangeReport(report, subcmd) {
 
   if (subcmd === 'archive') {
     const lines = [`✓ 已归档变更包：${report.name}`];
-    if (report.archiveDir) lines.push(`  归档路径：${report.archiveDir}`);
-    if (report.specTarget) lines.push(`  活体规格：${report.specTarget}`);
+    if (report.archivedDir || report.archiveDir) lines.push(`  归档路径：${report.archivedDir || report.archiveDir}`);
+    if (report.targetSpec || report.specTarget) lines.push(`  活体规格：${report.targetSpec || report.specTarget}`);
+    if (report.skippedSpecs) lines.push('  规格同步：无行为变更（skip_specs: true）');
     if (Array.isArray(report.warnings) && report.warnings.length > 0) {
       for (const w of report.warnings) lines.push(`  ! 警告：${w}`);
     }

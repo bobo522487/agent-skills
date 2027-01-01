@@ -1,3 +1,5 @@
+import { CliUsageError, parseCliArgs } from '../cli/index.mjs';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -5,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { formatCheckReport, runCheck } from '../cli/check.mjs';
-import { createChangePacket } from '../core/change-packet.mjs';
+import { archiveChangePacket, createChangePacket } from '../core/change-packet.mjs';
 import * as specAudit from '../core/spec-audit.mjs';
 
 function makeTempGitRepo(prefix) {
@@ -86,6 +88,83 @@ test('runCheck integrates auditActiveSpecs and fails when active change spec has
     const report = formatCheckReport(res);
     assert.match(report, /规格传感：FAIL/);
     assert.match(report, /REPLACE_ME/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('feature change packet uses Delta Spec sections and --skip-specs enforces conflict guard across audit and archive', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sdd-delta-skip-'));
+  spawnSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
+  try {
+    // 1. Default feature spec includes Delta Spec sections (ADDED / MODIFIED / REMOVED)
+    const feat = await createChangePacket(repo, 'delta-feat');
+    const featRaw = fs.readFileSync(feat.specFile, 'utf8');
+    assert.match(featRaw, /### ADDED/);
+    assert.match(featRaw, /### MODIFIED/);
+    assert.match(featRaw, /### REMOVED/);
+    assert.match(featRaw, /skip_specs: false/);
+    fs.rmSync(feat.dir, { recursive: true, force: true });
+
+    // 2. Clean skip_specs: true packet passes audit without FR-xxx and archives with skippedSpecs: true
+    const refactor = await createChangePacket(repo, 'pure-refactor', { skipSpecs: true });
+    assert.equal(refactor.skipSpecs, true);
+    fs.writeFileSync(
+      refactor.specFile,
+      [
+        '---',
+        'spec_target: ""',
+        'skip_specs: true',
+        '---',
+        '# Change Spec: pure-refactor',
+        '- 明确非目标（Out-of-Scope）：不改任何对外接口',
+        '- 验收验证命令：`npm test`',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(refactor.tasksFile, '# Tasks: pure-refactor\n- [x] 完成重构\n', 'utf8');
+
+    const cleanAudit = specAudit.auditActiveSpecs(repo);
+    assert.equal(cleanAudit.ok, true);
+    assert.equal(cleanAudit.specs[0].skipSpecs, true);
+
+    const archived = await archiveChangePacket(repo, 'pure-refactor');
+    assert.equal(archived.ok, true);
+    assert.equal(archived.skippedSpecs, true);
+
+    // 3. Conflict: skip_specs: true + FR-001 or spec_target fails BOTH audit and archive
+    const conflict = await createChangePacket(repo, 'drift-refactor', { skipSpecs: true });
+    fs.writeFileSync(
+      conflict.specFile,
+      [
+        '---',
+        'spec_target: "docs/specs/auth.md"',
+        'skip_specs: true',
+        '---',
+        '# Change Spec: drift-refactor',
+        '- 明确非目标（Out-of-Scope）：无',
+        '- **FR-001**：新增行为',
+        '- 验收验证命令：`npm test`',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(conflict.tasksFile, '# Tasks: drift-refactor\n- [x] done\n', 'utf8');
+
+    const conflictAudit = specAudit.auditActiveSpecs(repo);
+    assert.equal(conflictAudit.ok, false);
+    assert.equal(conflictAudit.violations.some((v) => v.code === 'skip-specs-conflict'), true);
+
+    const blockedArchive = await archiveChangePacket(repo, 'drift-refactor');
+    assert.equal(blockedArchive.ok, false);
+    assert.equal(blockedArchive.reason, 'skip-specs-conflict');
+
+    // 4. CLI arg validation for --skip-specs
+    const parsedOk = parseCliArgs(['change', 'new', 'clean-ref', '--skip-specs']);
+    assert.equal(parsedOk.opts.skipSpecs, true);
+    assert.throws(() => parseCliArgs(['change', 'status', '--skip-specs']), CliUsageError);
+    assert.throws(() => parseCliArgs(['change', 'new', 'x', '--bugfix', '--skip-specs']), CliUsageError);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

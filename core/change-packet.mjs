@@ -36,21 +36,43 @@ function loadCustomTemplate(repoRoot, filename, name) {
   return null;
 }
 
-function buildFeatureSpec(name) {
+function buildFeatureSpec(name, { skipSpecs = false } = {}) {
+  if (skipSpecs) {
+    return (
+      '---\n' +
+      'spec_target: ""\n' +
+      'skip_specs: true\n' +
+      '---\n\n' +
+      `# Change Spec: ${name}\n\n` +
+      '## 1. 背景、目标与范围（Why & Scope）\n' +
+      '- 目标（纯重构 / 工具链 / 无外部行为变更）：REPLACE_ME\n' +
+      '- 范围内（In-Scope）：REPLACE_ME\n' +
+      '- 明确非目标（Out-of-Scope）：REPLACE_ME\n\n' +
+      '## 2. 不可变行为与回归验证（Must Not Change）\n' +
+      '- 必须保持不变的现有行为与契约：REPLACE_ME\n' +
+      '- 验收验证命令：`REPLACE_ME`\n'
+    );
+  }
   return (
     '---\n' +
     'spec_target: ""\n' +
+    'skip_specs: false\n' +
     '---\n\n' +
     `# Change Spec: ${name}\n\n` +
     '## 1. 背景、目标与范围（Why & Scope）\n' +
-    '- 目标：REPLACE_ME\n' +
+    '- 目标（仅留在本变更包，归档时不混入活体主规格）：REPLACE_ME\n' +
     '- 范围内（In-Scope）：REPLACE_ME\n' +
     '- 明确非目标（Out-of-Scope）：REPLACE_ME\n\n' +
-    '## 2. 可追踪需求与验收场景（FR + EARS + GIVEN / WHEN / THEN）\n' +
+    '## 2. 行为增量规格（Delta Spec: ADDED / MODIFIED / REMOVED）\n' +
+    '### ADDED\n' +
     '- **FR-001**：WHEN REPLACE_ME, THE SYSTEM SHALL REPLACE_ME\n' +
     '  - GIVEN REPLACE_ME\n' +
     '  - WHEN REPLACE_ME\n' +
     '  - THEN REPLACE_ME\n\n' +
+    '### MODIFIED\n' +
+    '- 无\n\n' +
+    '### REMOVED\n' +
+    '- 无\n\n' +
     '## 3. 异常四态、高危路径与验证命令\n' +
     '- 异常四态（Loading / Empty / Error / Normal 或失败降级）：REPLACE_ME\n' +
     '- 高危路径或契约影响：无 / REPLACE_ME\n' +
@@ -74,7 +96,15 @@ function buildBugfixSpec(name) {
   );
 }
 
-function buildTasksTemplate(name) {
+function buildTasksTemplate(name, { skipSpecs = false } = {}) {
+  if (skipSpecs) {
+    return (
+      `# Tasks: ${name}\n\n` +
+      '- [ ] 确认现有回归测试基线全绿\n' +
+      '- [ ] 完成无行为变更重构并保持现有契约不变\n' +
+      '- [ ] 运行全量门禁校验与只读审查（Verify）\n'
+    );
+  }
   return (
     `# Tasks: ${name}\n\n` +
     '> 标记说明：可并行任务可加 `[P]`，需求追踪可标注 `[FR-001]`。\n\n' +
@@ -163,7 +193,7 @@ export function inspectScratchAssets(ws) {
   return { specs, tickets, hasHandoff };
 }
 
-export async function createChangePacket(cwd, name, { bugfix = false } = {}) {
+export async function createChangePacket(cwd, name, { bugfix = false, skipSpecs = false } = {}) {
   assertValidChangeName(name);
   const repoRoot = await requireRepoRoot(cwd, 'change');
   const dir = path.join(repoRoot, '.scratch', name);
@@ -175,9 +205,9 @@ export async function createChangePacket(cwd, name, { bugfix = false } = {}) {
   const tasksFile = path.join(dir, 'tasks.md');
   const specContent =
     loadCustomTemplate(repoRoot, bugfix ? 'bugfix-spec.md' : 'feature-spec.md', name) ||
-    (bugfix ? buildBugfixSpec(name) : buildFeatureSpec(name));
+    (bugfix ? buildBugfixSpec(name) : buildFeatureSpec(name, { skipSpecs }));
   const tasksContent =
-    loadCustomTemplate(repoRoot, 'tasks.md', name) || buildTasksTemplate(name);
+    loadCustomTemplate(repoRoot, 'tasks.md', name) || buildTasksTemplate(name, { skipSpecs });
 
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(specFile, specContent, 'utf8');
@@ -188,6 +218,7 @@ export async function createChangePacket(cwd, name, { bugfix = false } = {}) {
     repoRoot,
     name,
     kind: bugfix ? 'bugfix' : 'feature',
+    ...(skipSpecs ? { skipSpecs: true } : {}),
     dir,
     specFile,
     tasksFile,
@@ -229,12 +260,33 @@ export async function listChangePackets(cwd) {
   return { ok: true, repoRoot, changes };
 }
 
+function isSkipSpecsDeclared(raw) {
+  return /^true$/i.test(stripWrappingQuotes(getFrontmatterField(raw, 'skip_specs')));
+}
+
 async function verifyTargetSpecAnchored(repoRoot, specFile) {
-  if (!fs.existsSync(specFile)) return { ok: true, targetSpec: null };
+  if (!fs.existsSync(specFile)) return { ok: true, targetSpec: null, skippedSpecs: false };
   const raw = fs.readFileSync(specFile, 'utf8');
   const targetSpec = stripWrappingQuotes(getFrontmatterField(raw, 'spec_target')).replace(/\\/g, '/');
-  if (!targetSpec || targetSpec === 'REPLACE_ME') {
-    return { ok: true, targetSpec: null };
+  const hasRealTarget = Boolean(targetSpec && targetSpec !== 'REPLACE_ME');
+  const skipSpecs = isSkipSpecsDeclared(raw);
+
+  if (skipSpecs) {
+    const hasRequirements = /\bFR-\d+\b/.test(raw);
+    if (hasRealTarget || hasRequirements) {
+      return {
+        ok: false,
+        reason: 'skip-specs-conflict',
+        targetSpec: hasRealTarget ? targetSpec : null,
+        message:
+          'skip_specs: true conflicts with declared spec_target or FR-xxx requirements. Remove skip_specs: true if behavior changed.',
+      };
+    }
+    return { ok: true, targetSpec: null, skippedSpecs: true };
+  }
+
+  if (!hasRealTarget) {
+    return { ok: true, targetSpec: null, skippedSpecs: false };
   }
 
   const targetAbs = path.join(repoRoot, targetSpec);
@@ -289,6 +341,7 @@ export async function archiveChangePacket(
 
   const specFile = path.join(srcDir, 'spec.md');
   let targetSpec = null;
+  let skippedSpecs = false;
   if (!force && !allowStaleSpec) {
     const anchor = await verifyTargetSpecAnchored(repoRoot, specFile);
     if (!anchor.ok) {
@@ -302,6 +355,7 @@ export async function archiveChangePacket(
       };
     }
     targetSpec = anchor.targetSpec;
+    skippedSpecs = Boolean(anchor.skippedSpecs);
   }
 
   const archiveRoot = path.join(repoRoot, '.scratch', 'archive');
@@ -321,6 +375,7 @@ export async function archiveChangePacket(
     name,
     archivedDir: targetDir,
     ...(targetSpec ? { targetSpec } : {}),
+    ...(skippedSpecs ? { skippedSpecs: true } : {}),
     forced: Boolean(force && parsed.pending > 0),
     reconcileChecklist: [...RECONCILE_CHECKLIST],
   };

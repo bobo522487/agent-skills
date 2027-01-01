@@ -28,7 +28,7 @@ npx --yes github:bobo522487/agent-skills#v0.9.0 install --offline
 | 命令 | 用途 |
 | :--- | :--- |
 | `sdd init [--cwd <dir>] [--dry-run] [--json]` | 幂等投射 3 份核心文档模板、维护 `AGENTS.md`/`CLAUDE.md` 托管块，并探测生成 `.sdd-forge.json` |
-| `sdd change new <name> [--bugfix]` | 创建 `.scratch/<name>/` 变更包（EARS + GWT `spec.md` 与 `tasks.md`，支持 `.sdd-forge/templates/` 覆盖） |
+| `sdd change new <name> [--bugfix\|--skip-specs]` | 创建 `.scratch/<name>/` 变更包（Delta Spec `ADDED/MODIFIED/REMOVED` + EARS/GWT，`--skip-specs` 显式声明无行为变更） |
 | `sdd change status` / `archive <name>` | 查看活跃变更包进度；归档前强校验 `tasks.md` 勾选状态与 `spec_target` 活体规格同步 |
 | `sdd check [--verify] [--ci] [--json]` | 一次输出变更复杂度、文档契约健康度、物理门禁（支持 `scopedGates`）与可选实证验证结果 |
 | `sdd audit [--stale-days <n>] [--json]` | 零 Token 确定性仓库熵审计：活体文档断链、陈旧 `.scratch/` 变更包、ADR 编号连续性与规则预算 |
