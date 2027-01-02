@@ -150,7 +150,7 @@ test('sdd update --check-only queries GitHub releases statelessly and prints pin
     const humanRes = await runAsync(['update', '--check-only']);
     assert.equal(humanRes.status, 0, humanRes.stderr);
     assert.match(humanRes.stdout, /v9\.9\.9/);
-    assert.match(humanRes.stdout, /npm install -g @bobo522487\/agent-skills@9\.9\.9/);
+    assert.match(humanRes.stdout, /npm install -g @nocoapp\/agent-skills@9\.9\.9/);
 
     const jsonRes = await runAsync(['update', '--check-only', '--json']);
     assert.equal(jsonRes.status, 0, jsonRes.stderr);
@@ -158,7 +158,7 @@ test('sdd update --check-only queries GitHub releases statelessly and prints pin
     assert.equal(parsed.ok, true);
     assert.equal(parsed.checkOnly, true);
     assert.equal(parsed.update.hasUpdate, true);
-    assert.equal(parsed.upgradeCommand, 'npm install -g @bobo522487/agent-skills@9.9.9');
+    assert.equal(parsed.upgradeCommand, 'npm install -g @nocoapp/agent-skills@9.9.9');
     assert.equal(hits, 2);
   } finally {
     server.close();
