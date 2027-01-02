@@ -2,6 +2,7 @@
 // Stateless, zero temp cache files, zero background child processes, strict fail-open timeout.
 
 const DEFAULT_REPO = 'bobo522487/agent-skills';
+const DEFAULT_NPM_PACKAGE = '@bobo522487/agent-skills';
 const DEFAULT_FETCH_TIMEOUT_MS = 3000;
 const SEMVER_RE =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -47,6 +48,10 @@ export function isNewerStableVersion(latest, current) {
 }
 
 function buildUpgradeCommand(latest, repo = DEFAULT_REPO) {
+  const cleanVer = typeof latest === 'string' ? latest.trim().replace(/^v/i, '') : '';
+  if (repo === DEFAULT_REPO) {
+    return cleanVer ? `npm install -g ${DEFAULT_NPM_PACKAGE}@${cleanVer}` : `npm install -g ${DEFAULT_NPM_PACKAGE}`;
+  }
   const ref = typeof latest === 'string' && latest.trim() ? `#${latest.trim()}` : '';
   return `npx --yes github:${repo}${ref} install`;
 }
