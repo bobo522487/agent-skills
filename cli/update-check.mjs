@@ -2,7 +2,7 @@
 // Stateless, zero temp cache files, zero background child processes, strict fail-open timeout.
 
 const DEFAULT_REPO = 'bobo522487/agent-skills';
-const DEFAULT_NPM_PACKAGE = '@bobo522487/agent-skills';
+const DEFAULT_NPM_PACKAGE = '@nocoapp/agent-skills';
 const DEFAULT_FETCH_TIMEOUT_MS = 3000;
 const SEMVER_RE =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
