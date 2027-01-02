@@ -200,6 +200,32 @@ export function auditProseBudget(repoRoot, { mode, budget } = {}) {
   const rootAgents = checkAgentsFile('AGENTS.md');
   if (rootAgents !== null) {
     checkPointers('AGENTS.md', rootAgents, { skipDistributedTemplates: effectiveMode !== 'repo' });
+
+    const shadowCandidates = [
+      {
+        file: 'CODEBUDDY.md',
+        hostLabel: 'CodeBuddy CLI',
+      },
+      {
+        file: 'CLAUDE.md',
+        hostLabel: 'Claude Code',
+      },
+    ];
+    for (const { file, hostLabel } of shadowCandidates) {
+      const candidateAbs = path.join(repoRoot, file);
+      if (!fs.existsSync(candidateAbs)) continue;
+      const candidateRaw = fs.readFileSync(candidateAbs, 'utf8');
+      const referencesAgents =
+        candidateRaw.includes('AGENTS.md') || candidateRaw.includes('<!-- sdd-forge:start -->');
+      if (!referencesAgents) {
+        warnings.push({
+          code: 'host-instruction-shadowing',
+          file,
+          host: hostLabel,
+          message: `检测到 ${file} 与 AGENTS.md 并存且未引用 AGENTS.md：${hostLabel} 可能会遮蔽 AGENTS.md 规则（建议在 ${file} 中引用 @AGENTS.md 或删除冗余文件）`,
+        });
+      }
+    }
   }
 
   const glossaryRel = 'GLOSSARY.md';

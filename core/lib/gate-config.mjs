@@ -243,7 +243,7 @@ async function detectRunner(ws, pkg, script = 'lint:boundaries') {
 }
 
 export async function resolveGatePlan(cwd, gateField = 'gate') {
-  const field = gateField === 'verify' ? 'verify' : 'gate';
+  const field = gateField === 'verify' || gateField === 'fix' ? gateField : 'gate';
   const repoConfig = await readJsonFile(path.join(cwd, '.sdd-forge.json'));
   const repoGate = parseGateSpecs(repoConfig?.[field]);
   const repoScoped = field === 'gate' ? parseScopedGates(repoConfig?.scopedGates) : [];
@@ -258,7 +258,7 @@ export async function resolveGatePlan(cwd, gateField = 'gate') {
 
   const pkg = await readJsonFile(path.join(cwd, 'package.json'));
   if (!pkg) {
-    return { ok: false, reason: field === 'verify' ? 'no-verify-configured' : 'no-package-json' };
+    return { ok: false, reason: field === 'gate' ? 'no-package-json' : `no-${field}-configured` };
   }
 
   const pkgGate = parseGateSpecs(pkg?.sddForge?.[field]);

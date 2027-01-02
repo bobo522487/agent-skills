@@ -9,7 +9,7 @@ import { promptMultiSelect } from './prompt.mjs';
 export async function ensureInitHosts({
   repoRoot,
   host,
-  offline = false,
+  offline = true,
   yes = false,
   noInstall = false,
   dryRun = false,

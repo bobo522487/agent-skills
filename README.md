@@ -52,7 +52,7 @@ npx --yes github:bobo522487/agent-skills#v0.10.4 install --host claude --init
 | `sdd init [--cwd <dir>] [--host <h>] [--yes] [--no-install] [--offline]` | 幂等初始化仓库文档与 `.sdd-forge.json`，并探测本机宿主提供交互复选列表按需补装技能包 |
 | `sdd change new <name> [--bugfix\|--skip-specs]` | 创建 `.scratch/<name>/` 变更包（Delta Spec `ADDED/MODIFIED/REMOVED` + EARS/GWT，`--skip-specs` 显式声明无行为变更） |
 | `sdd change status` / `archive <name>` | 查看活跃变更包进度；归档前强校验 `tasks.md` 勾选状态与 `spec_target` 活体规格同步 |
-| `sdd check [--verify] [--ci] [--json]` | 一次输出变更复杂度、文档契约健康度、物理门禁（支持 `scopedGates`）与可选实证验证结果 |
+| `sdd check [--fix] [--verify] [--ci] [--json]` | 一次输出变更复杂度、文档契约健康度（含多宿主规则遮蔽检测）、物理门禁与可选 `--fix` 自动修复 / 实证验证 |
 | `sdd audit [--stale-days <n>] [--json]` | 零 Token 确定性仓库熵审计：活体文档断链、陈旧 `.scratch/` 变更包、ADR 编号连续性与规则预算 |
 | `sdd doctor [--host <h>] [--fix] [--check-update]` | 离线检查全部宿主健康度；`--fix` 自动重建损坏包并补丁 frontmatter |
 | `sdd update [--check-only] [--host <h>] [--dry-run]` | 无状态检查 GitHub 最新稳定版、输出锁版本升级命令，并自动执行本地宿主自检修复 |
@@ -72,7 +72,7 @@ npx --yes github:bobo522487/agent-skills#v0.10.4 install --host claude --init
 ```text
 core/                 # 零依赖纯 ESM 确定性内核（doc-contract / change-packet / review-scope / stop-gate / spec-audit / repo-audit / prose-audit / lib/）
 shared/               # 跨宿主共享真源：rules/AGENTS.md、agents/（物理只读双轴审查）、skills/、templates/
-adapters/             # 宿主运行时适配器：antigravity/、dsh/、gemini/
+adapters/             # 宿主运行时适配器：antigravity/、dsh/
 cli/                  # 零依赖 CLI（index / check / formatters / update-check / upstream-skills / hosts/ / fallback-skills/）
 docs/adr/             # 不可变架构决策记录（ADR-0001 ~ ADR-0009）
 tests/                # 零依赖 node:test 自动化测试套件
