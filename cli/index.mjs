@@ -212,6 +212,7 @@ const COMMANDS = {
       'skip-gate': { type: 'boolean', default: false },
       verify: { type: 'boolean', default: false },
       ci: { type: 'boolean', default: false },
+      fix: { type: 'boolean', default: false },
     },
     parse(values, base) {
       const rawCwd = requireNonEmptyFlag(values, 'cwd');
@@ -221,6 +222,7 @@ const COMMANDS = {
         skipGate: Boolean(values['skip-gate']),
         verify: Boolean(values.verify),
         ci: Boolean(values.ci),
+        fix: Boolean(values.fix),
         ...base,
       };
     },
@@ -230,6 +232,7 @@ const COMMANDS = {
         skipGate: opts.skipGate,
         verify: opts.verify,
         ci: opts.ci,
+        fix: opts.fix,
       });
     },
     format: (output) => formatCheckReport(output),
@@ -270,6 +273,7 @@ const COMMANDS = {
       'upstream-ref': { type: 'string' },
       'upstream-dir': { type: 'string' },
       offline: { type: 'boolean', default: false },
+      'sync-upstream': { type: 'boolean', default: false },
       'strict-upstream': { type: 'boolean', default: false },
       'with-planning': { type: 'boolean', default: false },
       'with-extras': { type: 'boolean', default: false },
@@ -300,6 +304,7 @@ const COMMANDS = {
         upstreamRef,
         upstreamSourceDir: rawUpstreamDir ? path.resolve(rawUpstreamDir) : undefined,
         offline: Boolean(values.offline),
+        syncUpstream: Boolean(values['sync-upstream']),
         strictUpstream: Boolean(values['strict-upstream']),
         withPlanning: Boolean(values['with-planning']),
         withExtras: Boolean(values['with-extras']),
@@ -319,7 +324,17 @@ const COMMANDS = {
         requireDetected: true,
         createError: makeUsageError,
       });
-      const results = adapters.map((adapter) => adapter.install(REPO_ROOT, opts));
+      const needsOnlineUpstream = Boolean(
+        opts.syncUpstream ||
+          opts.strictUpstream ||
+          opts.withPlanning ||
+          opts.withExtras ||
+          opts.withDeepModules ||
+          opts.upstreamRef ||
+          opts.upstreamSourceDir
+      );
+      const installOpts = { ...opts, offline: opts.offline || !needsOnlineUpstream };
+      const results = adapters.map((adapter) => adapter.install(REPO_ROOT, installOpts));
       if (opts.init) {
         results.push({ init: await scaffoldWorkspace(opts.cwd, { dryRun: opts.dryRun }) });
       }
