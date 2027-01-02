@@ -25,8 +25,8 @@ sdd init
 
 ```bash
 sdd install --host codex --with-planning --with-extras
-# 不想全局安装 CLI 时也可用 npx 一次性执行（npm 12+ 需加 --allow-git=root）：
-npx --yes github:bobo522487/agent-skills#v0.10.4 install --host claude --init
+# 不想全局安装 CLI 时也可用 npx 一次性执行：
+npx --yes @bobo522487/agent-skills install --host claude --init
 ```
 
 默认安装内置核心技能包（含 2 个日常自动触发核心技能 `/grill-with-docs`、`/implement` 与按需工具技能）。常用安装选项：`--with-planning`（规划技能）、`--with-extras`（完整增强技能）、`--with-deep-modules`（TS 深模块技能）、`--with-fast`（Antigravity 正交加速层 `agy-fast`）、`--strict-upstream`（CI 禁止离线降级）、`--dry-run`（仅预览）。
